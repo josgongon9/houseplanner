@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import BankImports from './BankImports';
 import { readSheet } from 'read-excel-file/browser';
 import { saveBankImport, removeBankImport, updateBankEntryCategory } from '../lib/bankImportRepository';
@@ -12,12 +12,42 @@ const props = { householdId: 'h1', userId: 'u1', reports: [], loading: false, lo
 const upload = () => fireEvent.change(screen.getByLabelText('Importar informe BBVA'), { target: { files: [new File(['test'], 'test.xlsx')] } });
 
 describe('Bank report review and removal', () => {
-    it('marks an already imported transfer as a CM reimbursement without adding an expense', async () => {
-        render(<BankImports {...props} reports={[{ id: 'report1', fileName: 'previous.xlsx', entries: [entry] }]} />);
-        fireEvent.change(screen.getByLabelText('Categoría del movimiento 1'), { target: { value: 'cm_reimbursement' } });
-        await waitFor(() => expect(updateBankEntryCategory).toHaveBeenCalledWith('h1', 'report1', 0, 'cm_reimbursement'));
+    it('expands reports independently and updates the original movement after filtering and sorting', async () => {
+        const reports = [
+            { id: 'report2', fileName: 'latest.xlsx', entries: [{ ...entry, title: 'Pan' }] },
+            { id: 'report1', fileName: 'previous.xlsx', entries: [
+                { ...entry, title: 'Compra de agosto', date: '2026-08-10' },
+                { ...entry, title: 'Compra anterior', date: '2026-09-10' },
+                entry
+            ] }
+        ];
+        render(<BankImports {...props} reports={reports} />);
+        const latest = screen.getByRole('button', { name: 'latest.xlsx' });
+        const previous = screen.getByRole('button', { name: 'previous.xlsx' });
+        expect(latest).toHaveAttribute('aria-expanded', 'false');
+        expect(previous).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+        expect(screen.getByText('24,00 €', { selector: 'strong' })).toBeInTheDocument();
+
+        fireEvent.click(latest);
+        expect(screen.getByText('Pan')).toBeInTheDocument();
+        expect(screen.queryByText('Café')).not.toBeInTheDocument();
+        fireEvent.click(previous);
+        expect(screen.getByText('Pan')).toBeInTheDocument();
+        expect(screen.getByText('Café')).toBeInTheDocument();
+        expect(screen.queryByText('Compra de agosto')).not.toBeInTheDocument();
+
+        const movements = within(screen.getByRole('group', { name: 'Movimientos de previous.xlsx' }));
+        fireEvent.change(movements.getByLabelText('Categoría del movimiento 1'), { target: { value: 'cm_reimbursement' } });
+        await waitFor(() => expect(updateBankEntryCategory).toHaveBeenCalledWith('h1', 'report1', 2, 'cm_reimbursement'));
         expect(await screen.findByText('Movimiento actualizado')).toBeInTheDocument();
         expect(saveBankImport).not.toHaveBeenCalled();
+
+        fireEvent.click(previous);
+        expect(previous).toHaveAttribute('aria-expanded', 'false');
+        expect(latest).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.queryByText('Café')).not.toBeInTheDocument();
+        expect(screen.getByText('Pan')).toBeInTheDocument();
     });
     beforeEach(() => {
         vi.resetAllMocks();
@@ -25,23 +55,46 @@ describe('Bank report review and removal', () => {
         saveBankImport.mockResolvedValue('id');
         removeBankImport.mockResolvedValue(undefined);
     });
+    it('distinguishes the full report from the selected month and excludes reimbursements from both expense summaries', () => {
+        const reports = [{ id: 'report1', fileName: 'previous.xlsx', entries: [
+            { ...entry, title: 'Compra de octubre', date: '2026-10-01', amount: 12.5 },
+            entry,
+            { ...entry, title: 'Reembolso', date: '2026-10-02', amount: 20, category: 'cm_reimbursement' }
+        ] }];
+        const { rerender } = render(<BankImports {...props} reports={reports} month="2026-10" />);
+
+        expect(screen.getByText('Total del fichero · 2 gastos · 20,50 €')).toBeInTheDocument();
+        expect(screen.getByText('19/09/2026 – 02/10/2026')).toBeInTheDocument();
+        expect(screen.getByText('octubre 2026').parentElement).toHaveTextContent('octubre 2026 · 1 gasto');
+        expect(screen.getByText('12,50 €', { selector: 'strong' })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'previous.xlsx' }));
+        expect(screen.getByText('Reembolso')).toBeInTheDocument();
+        expect(screen.queryByText('Café')).not.toBeInTheDocument();
+
+        rerender(<BankImports {...props} reports={reports} />);
+
+        expect(screen.getByText('Total del fichero · 2 gastos · 20,50 €')).toBeInTheDocument();
+        expect(screen.getByText('septiembre 2026').parentElement).toHaveTextContent('septiembre 2026 · 1 gasto');
+        expect(screen.getByText('8,00 €', { selector: 'strong' })).toBeInTheDocument();
+        expect(screen.getByText('Café')).toBeInTheDocument();
+    });
     it('requires review before saving and retains the preview when saving fails', async () => {
         saveBankImport.mockRejectedValueOnce(new Error('Sin conexión'));
         render(<BankImports {...props} />); upload();
-        const save = await screen.findByRole('button', { name: 'Importar 1 gastos' });
+        const save = await screen.findByRole('button', { name: 'Importar informe' });
         expect(saveBankImport).not.toHaveBeenCalled();
-        expect(screen.getByText(/1 ingresos o importes cero excluidos/)).toBeInTheDocument();
+        expect(screen.getByText('Ingresos o importes cero excluidos (1)')).toBeInTheDocument();
         fireEvent.change(screen.getByLabelText('Categoría del movimiento 1'), { target: { value: 'other' } });
         fireEvent.click(save);
         expect(await screen.findByRole('alert')).toHaveTextContent('Sin conexión');
         expect(screen.getByText('Café')).toBeInTheDocument();
         fireEvent.click(save);
-        await screen.findByText('1 gastos importados');
+        await screen.findByText('Informe importado');
         expect(saveBankImport.mock.calls[1][2].entries[0]).toMatchObject({ category: 'other', amount: 8 });
     });
     it('requires explicit acceptance of overlapping charges', async () => {
         render(<BankImports {...props} reports={[{ id: 'different', fileName: 'previous.xlsx', entries: [entry] }]} />); upload();
-        const save = await screen.findByRole('button', { name: 'Importar 1 gastos' });
+        const save = await screen.findByRole('button', { name: 'Importar informe' });
         expect(save).toBeDisabled();
         fireEvent.click(screen.getByRole('checkbox'));
         expect(save).toBeEnabled();

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { format, isSameMonth, parseISO } from 'date-fns';
+import { es } from 'date-fns/locale';
 import { Check, TrendingUp, Wallet } from 'lucide-react';
 import Avatar from './Avatar';
 import { isCommonExpense, pendingCents } from '../lib/commonAccount';
@@ -10,6 +11,7 @@ const euro = value => `${(value / 100).toFixed(2)}€`;
 export default function CommonAccountBalances({ expenses, members, householdId, userId, month }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const monthLabel = format(month, 'MMMM yyyy', { locale: es });
     const common = expenses.filter(expense => isCommonExpense(expense) && isSameMonth(parseISO(expense.date), month));
     const people = [...new Set([...members.map(member => member.id), ...common.map(expense => expense.payerId)])];
     const member = id => members.find(member => member.id === id);
@@ -26,11 +28,12 @@ export default function CommonAccountBalances({ expenses, members, householdId, 
         history.set(key, group);
     }));
     const settle = async balance => {
-        if (busy || !window.confirm(`¿Confirmar que la cuenta común ha pagado ${euro(balance.amount)} a ${name(balance.id)}?`)) return;
+        if (busy || !window.confirm(`¿Confirmar el pago de ${euro(balance.amount)} de la cuenta común a ${name(balance.id)} para liquidar ${monthLabel}?`)) return;
         const items = common.filter(expense => expense.payerId === balance.id && pendingCents(expense) > 0).map(expense => ({ id: expense.id, amountCents: pendingCents(expense) }));
+        const now = new Date();
         setBusy(true); setError('');
         try {
-            await settleCommonMonth(householdId, balance.id, format(month, 'yyyy-MM'), items, { id: crypto.randomUUID(), date: format(new Date(), 'yyyy-MM-dd'), createdBy: userId, createdAt: new Date().toISOString() });
+            await settleCommonMonth(householdId, balance.id, format(month, 'yyyy-MM'), items, { id: crypto.randomUUID(), date: format(now, 'yyyy-MM-dd'), createdBy: userId, createdAt: now.toISOString() });
         } catch (err) { setError(err.message || 'No se pudo registrar la liquidación.'); }
         finally { setBusy(false); }
     };
@@ -43,7 +46,7 @@ export default function CommonAccountBalances({ expenses, members, householdId, 
     };
     return <section aria-label="Reembolsos de la cuenta común" className="space-y-4">
         <div className="bg-surface p-6 rounded-2xl border border-slate-700 space-y-4">
-            <h3 className="font-bold text-lg flex items-center gap-2"><TrendingUp className="text-emerald-500" />Cuenta común · Mes</h3>
+            <h3 className="font-bold text-lg flex items-center gap-2"><TrendingUp className="text-emerald-500" />Cuenta común · {monthLabel}</h3>
             {!pending.length && <div className="bg-green-500/20 text-green-400 p-3 rounded-xl text-sm font-bold flex items-center gap-2"><Check size={16} />Este mes está liquidado con la CM.</div>}
             <div className="space-y-4">{balances.map(balance => <div key={balance.id} className="flex items-center gap-3">
                 <Avatar url={member(balance.id)?.photoURL} name={name(balance.id)} />
@@ -60,6 +63,6 @@ export default function CommonAccountBalances({ expenses, members, householdId, 
                 <button disabled={busy} onClick={() => settle(balance)} className="w-full py-2 bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500 hover:text-white rounded-lg text-xs font-bold transition-colors disabled:opacity-40">{busy ? 'GUARDANDO…' : 'MARCAR COMO PAGADO'}</button>
             </div>)}
         </div>
-        {!!history.size && <details><summary className="cursor-pointer text-sm text-slate-400">Liquidaciones de la CM ({history.size})</summary><div className="mt-3 space-y-3">{[...history.values()].sort((a, b) => b.date.localeCompare(a.date)).map(payment => <div key={`${payment.payerId}-${payment.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700 p-3 text-sm"><div><p>CM → {name(payment.payerId)} · {euro(payment.amount)}</p><p className="text-slate-400">{payment.date.split('-').reverse().join('/')}</p></div><button disabled={busy} className="px-3 py-2 rounded-lg border border-slate-600 hover:bg-slate-800 disabled:opacity-40" onClick={() => undo(payment)}>Anular liquidación</button></div>)}</div></details>}
+        {!!history.size && <details><summary className="cursor-pointer text-sm text-slate-400">Liquidaciones de la CM ({history.size})</summary><div className="mt-3 space-y-3">{[...history.values()].sort((a, b) => b.date.localeCompare(a.date)).map(payment => <div key={`${payment.payerId}-${payment.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700 p-3 text-sm"><div><p>CM → {name(payment.payerId)} · {euro(payment.amount)}</p><p className="text-slate-400">Pagado el {payment.date.split('-').reverse().join('/')}</p></div><button disabled={busy} className="px-3 py-2 rounded-lg border border-slate-600 hover:bg-slate-800 disabled:opacity-40" onClick={() => undo(payment)}>Anular liquidación</button></div>)}</div></details>}
     </section>;
 }

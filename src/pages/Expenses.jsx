@@ -24,11 +24,14 @@ const DEFAULT_CATEGORIES = [
     { id: 'other', name: 'Otro', icon: '📦', color: '#64748B' }
 ];
 
+const settlementTitle = date => `Liquidación ${format(date, 'MMMM', { locale: es })}`;
+
 export default function Expenses() {
     const { expenses, addExpense, updateExpense, deleteExpense, recurringExpenses, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, generateRecurringExpenses, householdMembers, user, household, addExpenseCategory, deleteExpenseCategory, updateAllExpenseCategories, updateHouseStatsCategories, updateHouseStatsPeriod, updateHouseStatsCategoryColor, updateHouseStatsPersons } = useStore();
     const [viewMode, setViewMode] = useState('month'); // 'month' | 'year'
     const [activeTab, setActiveTab] = useState('expenses'); // 'expenses' | 'balances' | 'charts' | 'house'
     const [currentMonth, setCurrentMonth] = useState(new Date());
+    const selectedMonth = format(currentMonth, 'yyyy-MM');
     const { reports: bankReports, loading: bankLoading, error: bankError } = useBankImports(household?.id, user?.uid);
     const bankExpenses = useMemo(() => flattenBankImports(bankReports), [bankReports]);
     const allChartExpenses = useMemo(() => [...expenses, ...bankExpenses], [expenses, bankExpenses]);
@@ -59,6 +62,10 @@ export default function Expenses() {
     const [chargeTo, setChargeTo] = useState('people');
     const [formError, setFormError] = useState('');
     const [formBusy, setFormBusy] = useState(false);
+    const [settlementMonth, setSettlementMonth] = useState('');
+    const [settlementBusy, setSettlementBusy] = useState(false);
+    const [settlementError, setSettlementError] = useState(null);
+    const editedExpense = editingId ? expenses.find(expense => expense.id === editingId) : null;
     const chargeSelector = (
         <label className="block text-xs font-medium text-slate-400">A cargo de<select aria-label="A cargo de" value={chargeTo} onChange={event => { setChargeTo(event.target.value); if (event.target.value === 'common' && category === 'settlement') setCategory(''); }} className="mt-1 w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-sm text-white"><option value="people">Personas</option><option value="common">Cuenta común (CM)</option></select></label>
     );
@@ -149,6 +156,7 @@ export default function Expenses() {
         setSplitAmong(exp.splitAmong || []);
         setSplitMode(exp.splitMode || 'equal');
         setCustomAmounts(exp.customAmounts || {});
+        setSettlementMonth(exp.category === 'settlement' ? format(parseISO(exp.date), 'yyyy-MM') : '');
         setIsRecurring(false); // When editing existing expense, don't show recurring toggle
         setShowAdd(true);
     }
@@ -179,6 +187,14 @@ export default function Expenses() {
         try {
             validateExpenseAllocation(data);
             if (editingId) {
+                if (editedExpense?.category === 'settlement' && data.category === 'settlement') {
+                    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(settlementMonth)) throw new Error('Selecciona un mes de liquidación válido.');
+                    const originalDate = parseISO(editedExpense.date);
+                    if (settlementMonth !== format(originalDate, 'yyyy-MM')) {
+                        data.date = `${settlementMonth}-01`;
+                        if (data.title === settlementTitle(originalDate)) data.title = settlementTitle(parseISO(data.date));
+                    }
+                }
                 await updateExpense(editingId, data);
             } else {
                 // Create the rule; only the actual current month can be generated now.
@@ -217,17 +233,23 @@ export default function Expenses() {
         }
     }
 
-    const handleSettleUp = (debtor, creditor, amount) => {
-        const confirmMsg = `¿Confirmar que ${debtor.displayName} ha pagado ${amount.toFixed(2)}€ a ${creditor.displayName}?`;
-        if (window.confirm(confirmMsg)) {
-            const settlementTitle = `Liquidación ${format(currentMonth, 'MMMM', { locale: es })}`;
-            // Match regular expenses: use the selected month, preserving today's time only in the current month.
-            const settlementDate = isThisMonth(currentMonth)
-                ? new Date().toISOString()
-                : new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1, 12, 0, 0).toISOString();
-            addExpense(settlementTitle, amount, 'settlement', debtor.id, [creditor.id], 'equal', {}, settlementDate);
+    const handleSettleUp = async (debtor, creditor, amount) => {
+        const monthLabel = format(currentMonth, 'MMMM yyyy', { locale: es });
+        const confirmMsg = `¿Confirmar el pago de ${amount.toFixed(2)}€ de ${debtor.displayName} a ${creditor.displayName} para liquidar ${monthLabel}?`;
+        if (settlementBusy || !window.confirm(confirmMsg)) return;
+
+        const today = format(new Date(), 'yyyy-MM-dd');
+        const date = today.slice(0, 7) === selectedMonth ? today : `${selectedMonth}-01`;
+        setSettlementBusy(true);
+        setSettlementError(null);
+        try {
+            await addExpense(settlementTitle(currentMonth), amount, 'settlement', debtor.id, [creditor.id], 'equal', {}, date);
+        } catch (error) {
+            setSettlementError({ month: selectedMonth, message: error.message || 'No se pudo registrar la liquidación.' });
+        } finally {
+            setSettlementBusy(false);
         }
-    }
+    };
 
     const toggleSplitMember = (memberId) => {
         if (splitAmong.includes(memberId)) {
@@ -266,13 +288,14 @@ export default function Expenses() {
     // --- BALANCES LOGIC (Tricount Style) ---
     const balances = useMemo(() => {
         const balanceMap = {};
-        householdMembers.forEach(m => balanceMap[m.id] = 0);
+        const memberIds = householdMembers.map(member => member.id);
+        memberIds.forEach(id => balanceMap[id] = 0);
 
         monthlyExpenses.forEach(exp => {
             if (isCommonExpense(exp)) return;
             const cost = Math.round(Number(exp.amount) * 100);
             const payer = exp.payerId;
-            const beneficiaries = exp.splitAmong || [];
+            const beneficiaries = exp.splitAmong?.length ? exp.splitAmong : memberIds;
 
             if (!balanceMap.hasOwnProperty(payer)) balanceMap[payer] = 0;
             balanceMap[payer] += cost;
@@ -283,9 +306,8 @@ export default function Expenses() {
                     balanceMap[uid] -= Math.round(Number(amt) * 100);
                 });
             } else {
-                if (beneficiaries.length === 0) return;
                 // Keep the sum exact: allocate indivisible cents in stable ID order.
-                const orderedBeneficiaries = [...beneficiaries].sort();
+                const orderedBeneficiaries = beneficiaries.length ? [...beneficiaries].sort() : [payer];
                 const splitAmount = Math.floor(cost / orderedBeneficiaries.length);
                 const remainder = cost - splitAmount * orderedBeneficiaries.length;
                 orderedBeneficiaries.forEach((uid, index) => {
@@ -684,15 +706,16 @@ export default function Expenses() {
                             )}
                         </button>
                         {viewMode === 'month' && (
-                            isMonthSettled ? (
-                                <span className="text-[10px] text-green-400 font-bold bg-green-500/10 px-2 py-0.5 rounded-full border border-green-500/30 flex items-center gap-1 justify-center mx-auto w-max mt-1">
-                                    <Lock size={10} /> CERRADO
+                            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                                <span className="text-[10px] text-slate-400 font-medium">
+                                    Total: {totalMonthly.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })}
                                 </span>
-                            ) : (
-                                <span className="text-[10px] text-slate-400 font-medium block mt-1">
-                                    Total: {totalMonthly.toFixed(0)}€
-                                </span>
-                            )
+                                {isMonthSettled && (
+                                    <span className="text-[10px] text-green-400 font-bold bg-green-500/10 px-2 py-0.5 rounded-full border border-green-500/30 flex items-center gap-1">
+                                        <Lock size={10} /> CERRADO
+                                    </span>
+                                )}
+                            </div>
                         )}
                     </div>
                     <button
@@ -828,6 +851,14 @@ export default function Expenses() {
                                         </select>
                                     </div>
 
+                                    {editedExpense?.category === 'settlement' && category === 'settlement' && (
+                                        <label className="block text-xs font-medium text-slate-400">
+                                            Mes de liquidación
+                                            <input type="month" value={settlementMonth} onChange={event => setSettlementMonth(event.target.value)}
+                                                className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 p-3 text-sm text-white" required />
+                                        </label>
+                                    )}
+
                                     {/* Payer */}
                                     <div>
                                         <label className="block text-xs font-medium text-slate-400 mb-1">Pagado por</label>
@@ -927,7 +958,7 @@ export default function Expenses() {
                         </div>
                     )}
 
-                    {activeTab === 'bank' && <BankImports key={`${household?.id}-${user?.uid}`} householdId={household?.id} userId={user?.uid} categories={categories} reports={bankReports} loading={bankLoading} loadError={bankError} month={format(currentMonth, 'yyyy-MM')} />}
+                    {activeTab === 'bank' && <BankImports key={`${household?.id}-${user?.uid}`} householdId={household?.id} userId={user?.uid} categories={categories} reports={bankReports} loading={bankLoading} loadError={bankError} month={format(currentMonth, 'yyyy-MM')} onSelectMonth={setCurrentMonth} />}
 
                     {/* === LIST VIEW === */}
                     {activeTab === 'expenses' && (
@@ -1648,6 +1679,7 @@ export default function Expenses() {
                             {/* Transactions (How to settle) */}
                             <div className="space-y-2">
                                 <h3 className="text-sm font-bold text-slate-500 uppercase tracking-wider pl-2">Cómo liquidar deudas</h3>
+                                {settlementError?.month === selectedMonth && <p role="alert" className="text-sm text-rose-300">{settlementError.message}</p>}
                                 {transactions.length === 0 ? (
                                     <div className="p-4 rounded-xl border border-dashed border-slate-700 text-center text-slate-500 text-sm">
                                         Todo cuadrado 👌
@@ -1670,10 +1702,11 @@ export default function Expenses() {
                                                 <div className="text-xl font-bold text-white whitespace-nowrap">{t.amount.toFixed(2)}€</div>
                                             </div>
                                             <button
+                                                disabled={settlementBusy}
                                                 onClick={() => handleSettleUp(t.from, t.to, t.amount)}
-                                                className="w-full py-2 bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500 hover:text-white rounded-lg text-xs font-bold transition-colors"
+                                                className="w-full py-2 bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500 hover:text-white rounded-lg text-xs font-bold transition-colors disabled:opacity-40"
                                             >
-                                                MARCAR COMO PAGADO
+                                                {settlementBusy ? 'GUARDANDO…' : 'MARCAR COMO PAGADO'}
                                             </button>
                                         </div>
                                     ))

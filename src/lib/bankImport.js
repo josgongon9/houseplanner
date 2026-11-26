@@ -78,6 +78,8 @@ export function countOverlappingEntries(entries, imports) {
     }).length;
 }
 
+export const isBankExpense = entry => entry.category !== 'cm_reimbursement';
+
 export function flattenBankImports(imports) {
-    return imports.flatMap(report => report.entries.map((entry, index) => ({ ...entry, id: `${report.id}-${index}`, importId: report.id, source: 'bank' }))).filter(entry => entry.category !== 'cm_reimbursement');
+    return imports.flatMap(report => report.entries.map((entry, index) => ({ ...entry, id: `${report.id}-${index}`, importId: report.id, source: 'bank' }))).filter(isBankExpense);
 }
