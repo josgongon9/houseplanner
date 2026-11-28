@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { ChevronDown, Upload, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, Pencil, Upload, Trash2, X } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { parseBankRows, bankReportId, countOverlappingEntries, isBankExpense } from '../lib/bankImport';
-import { saveBankImport, removeBankImport, updateBankEntryCategory } from '../lib/bankImportRepository';
+import { parseBankRows, bankEntryCategory, bankEntryKey, bankReportId, countOverlappingEntries, isBankExpense } from '../lib/bankImport';
+import { saveBankImport, removeBankImport, updateBankEntry } from '../lib/bankImportRepository';
 
 const euro = value => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(value);
 const expenseCount = count => `${count} ${count === 1 ? 'gasto' : 'gastos'}`;
@@ -40,13 +40,46 @@ function ReportSummary({ entries, selectedMonth, onSelectMonth }) {
     </>;
 }
 
-function EntriesTable({ entries, categories, onCategoryChange }) {
+function MovementDate({ entry, onSave }) {
+    const [draft, setDraft] = useState(null);
+    if (!onSave) return dateLabel(entry.date);
+
+    if (draft === null) {
+        return <button type="button" aria-label={`Editar fecha de ${entry.title}`} onClick={() => setDraft(entry.date)}
+            className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-lg px-2 hover:bg-slate-700 focus-visible:outline-emerald-400">
+            {dateLabel(entry.date)} <Pencil size={14} aria-hidden="true" />
+        </button>;
+    }
+
+    const submit = async event => {
+        event.preventDefault();
+        if (await onSave(draft)) setDraft(null);
+    };
+
+    return <form onSubmit={submit} className="flex flex-wrap items-center gap-1">
+        <input type="date" aria-label={`Fecha de ${entry.title}`} value={draft} onChange={event => setDraft(event.target.value)}
+            required max="9999-12-31" autoFocus className="min-h-[44px] max-w-full rounded-lg border border-slate-700 bg-slate-900 px-2 text-base text-slate-100 [color-scheme:dark] sm:text-sm" />
+        <button type="submit" aria-label="Guardar fecha" disabled={!draft || draft === entry.date}
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-emerald-300 hover:bg-slate-700 disabled:opacity-40">
+            <Check size={18} aria-hidden="true" />
+        </button>
+        <button type="button" aria-label="Cancelar edición de fecha" onClick={() => setDraft(null)}
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg hover:bg-slate-700">
+            <X size={18} aria-hidden="true" />
+        </button>
+    </form>;
+}
+
+function EntriesTable({ entries, categories, onCategoryChange, onDateChange }) {
     return <div className="sm:max-h-[480px] sm:overflow-auto sm:rounded-xl sm:border sm:border-slate-700">
         <table className="block sm:table w-full text-sm text-left"><thead className="hidden sm:table-header-group sticky top-0 bg-slate-900 text-slate-400"><tr>
             {['Fecha', 'Concepto', 'Categoría', 'Importe'].map(label => <th key={label} className="p-3">{label}</th>)}
-        </tr></thead><tbody className="block sm:table-row-group space-y-3 sm:space-y-0">{entries.map((entry, index) => <tr key={entry.entryIndex ?? index} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 p-3 rounded-xl border border-slate-700 bg-surface sm:table-row sm:p-0 sm:rounded-none sm:border-0 sm:border-t sm:border-slate-800">
-            <td className="col-start-1 row-start-2 text-xs text-slate-400 sm:text-sm sm:p-3 whitespace-nowrap">{dateLabel(entry.date)}</td><td className="col-start-1 row-start-1 min-w-0 font-semibold sm:font-normal sm:p-3 break-words [overflow-wrap:anywhere]">{entry.title}</td>
-            <td className="col-span-2 row-start-3 min-w-0 sm:p-3">{onCategoryChange ? <select aria-label={`Categoría del movimiento ${index + 1}`} className="w-full sm:w-48 min-w-0 min-h-[44px] bg-slate-900 border border-slate-700 rounded-lg p-2 text-base sm:text-sm focus:ring-2 focus:ring-emerald-400" value={entry.category} onChange={event => onCategoryChange(index, event.target.value)}>
+        </tr></thead><tbody className="block sm:table-row-group space-y-3 sm:space-y-0">{entries.map((entry, index) => <tr key={`${entry.entryIndex ?? index}-${bankEntryKey(entry)}`} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 p-3 rounded-xl border border-slate-700 bg-surface sm:table-row sm:p-0 sm:rounded-none sm:border-0 sm:border-t sm:border-slate-800">
+            <td className={`col-start-1 row-start-2 min-w-0 text-xs text-slate-400 sm:text-sm sm:p-3 ${onDateChange ? 'col-span-2' : ''}`}>
+                <MovementDate entry={entry} onSave={onDateChange && (date => onDateChange(index, date))} />
+            </td>
+            <td className="col-start-1 row-start-1 min-w-0 font-semibold sm:font-normal sm:p-3 break-words [overflow-wrap:anywhere]">{entry.title}</td>
+            <td className="col-span-2 row-start-3 min-w-0 sm:p-3">{onCategoryChange ? <select aria-label={`Categoría del movimiento ${index + 1}`} className="w-full sm:w-48 min-w-0 min-h-[44px] bg-slate-900 border border-slate-700 rounded-lg p-2 text-base sm:text-sm focus:ring-2 focus:ring-emerald-400" value={bankEntryCategory(entry.category, categories)} onChange={event => onCategoryChange(index, event.target.value)}>
                 {categories.filter(item => item.id !== 'settlement').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                 <option value="cm_reimbursement">Reembolso CM (no es gasto)</option>
                 {!categories.some(item => item.id === 'other') && <option value="other">Otro</option>}
@@ -56,7 +89,7 @@ function EntriesTable({ entries, categories, onCategoryChange }) {
     </div>;
 }
 
-function ImportedReport({ report, entries, month, categories, busy, onSelectMonth, onCategoryChange, onRemove }) {
+function ImportedReport({ report, entries, month, categories, busy, onSelectMonth, onEntryChange, onRemove }) {
     const [expanded, setExpanded] = useState(false);
     const movementsId = `bank-report-${report.id}-movements`;
     const selectMonth = onSelectMonth && (date => {
@@ -83,7 +116,8 @@ function ImportedReport({ report, entries, month, categories, busy, onSelectMont
             {expanded && (entries.length > 0 ? (
                 <fieldset disabled={busy} aria-label={`Movimientos de ${report.fileName}`} className="mt-3 min-w-0">
                     <EntriesTable entries={entries} categories={categories}
-                        onCategoryChange={(index, category) => onCategoryChange(report.id, entries[index].entryIndex, category)} />
+                        onCategoryChange={(index, category) => onEntryChange(report, entries[index], { category })}
+                        onDateChange={(index, date) => onEntryChange(report, entries[index], { date })} />
                 </fieldset>
             ) : <p className="mt-3 px-2 text-sm text-slate-400">Sin movimientos en el informe este mes</p>)}
         </div>
@@ -106,10 +140,22 @@ export default function BankImports({ householdId, userId, categories, reports, 
     const monthlyExpenses = monthlyEntries.filter(isBankExpense);
     const monthLabel = format(parseISO(month), 'MMMM yyyy', { locale: es });
 
-    const changeCategory = async (reportId, entryIndex, category) => {
+    const changeEntry = async (report, entry, changes) => {
+        if (busy) return false;
         setBusy(true); setError(''); setMessage('');
-        try { await updateBankEntryCategory(householdId, reportId, entryIndex, category); setMessage('Movimiento actualizado'); }
-        catch (err) { setError(err.message || 'No se pudo actualizar el movimiento.'); }
+        try {
+            await updateBankEntry(householdId, report.id, {
+                index: entry.entryIndex, entryKey: bankEntryKey(entry), createdAt: report.createdAt,
+            }, changes);
+            const updatedMonth = changes.date?.slice(0, 7);
+            setMessage(updatedMonth && updatedMonth !== month
+                ? `Movimiento trasladado a ${format(parseISO(updatedMonth), 'MMMM yyyy', { locale: es })}`
+                : 'Movimiento actualizado');
+            return true;
+        } catch (err) {
+            setError(err.code === 'permission-denied' ? 'Firebase no permite editar movimientos de este informe.' : err.message || 'No se pudo actualizar el movimiento.');
+            return false;
+        }
         finally { setBusy(false); }
     };
     const readFile = async event => {
@@ -168,8 +214,8 @@ export default function BankImports({ householdId, userId, categories, reports, 
         {monthlyReports.length > 0 && <div className="space-y-2">
             <h3 className="text-sm font-semibold text-slate-400">Ficheros importados</h3>
             {monthlyReports.map(({ report, entries }) => (
-                <ImportedReport key={report.id} report={report} entries={entries} month={month} categories={categories}
-                    busy={busy} onSelectMonth={onSelectMonth} onCategoryChange={changeCategory} onRemove={remove} />
+                <ImportedReport key={`${report.id}-${report.createdAt}`} report={report} entries={entries} month={month} categories={categories}
+                    busy={busy} onSelectMonth={onSelectMonth} onEntryChange={changeEntry} onRemove={remove} />
             ))}
         </div>}
     </section>;

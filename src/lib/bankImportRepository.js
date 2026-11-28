@@ -1,5 +1,5 @@
 import { db, doc, runTransaction, deleteDoc } from './firebase';
-import { bankReportId } from './bankImport';
+import { bankDate, bankEntryKey, bankReportId } from './bankImport';
 
 export const bankImportsPath = householdId => ['households', householdId, 'bankExpenseImports'];
 
@@ -25,12 +25,29 @@ export async function removeBankImport(householdId, importId) {
     await deleteDoc(doc(db, ...bankImportsPath(householdId), importId));
 }
 
-export async function updateBankEntryCategory(householdId, importId, index, category) {
+export async function updateBankEntry(householdId, importId, { index, entryKey, createdAt }, { category, date }) {
     if (!householdId || !importId) throw new Error('No se encuentra la importación.');
+    if (date !== undefined && (typeof date !== 'string' || bankDate(new Date(`${date}T00:00:00Z`)) !== date)) {
+        throw new Error('Fecha no válida');
+    }
     const ref = doc(db, ...bankImportsPath(householdId), importId);
     await runTransaction(db, async transaction => {
         const snapshot = await transaction.get(ref);
-        if (!snapshot.exists() || !snapshot.data().entries[index]) throw new Error('No se encuentra el movimiento.');
-        transaction.update(ref, { entries: snapshot.data().entries.map((entry, i) => i === index ? { ...entry, category } : entry) });
+        const report = snapshot.exists() ? snapshot.data() : null;
+        const entries = report?.entries;
+        if (!Number.isInteger(index) || !entries?.[index]) throw new Error('No se encuentra el movimiento.');
+        const current = entries[index];
+        if (report.createdAt !== createdAt || bankEntryKey(current) !== entryKey) {
+            throw new Error('El informe ha cambiado. Vuelve a abrir el movimiento antes de editarlo.');
+        }
+        const updated = { ...current };
+        if (category !== undefined) updated.category = category;
+        if (date !== undefined && date !== current.date) {
+            updated.originalDate = current.originalDate ?? current.date;
+            updated.date = date;
+        }
+        const nextEntries = [...entries];
+        nextEntries[index] = updated;
+        transaction.update(ref, { entries: nextEntries });
     });
 }

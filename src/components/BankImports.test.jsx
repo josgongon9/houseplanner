@@ -2,10 +2,11 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import BankImports from './BankImports';
+import { bankEntryKey } from '../lib/bankImport';
 import { readSheet } from 'read-excel-file/browser';
-import { saveBankImport, removeBankImport, updateBankEntryCategory } from '../lib/bankImportRepository';
+import { saveBankImport, removeBankImport, updateBankEntry } from '../lib/bankImportRepository';
 vi.mock('read-excel-file/browser', () => ({ readSheet: vi.fn() }));
-vi.mock('../lib/bankImportRepository', () => ({ saveBankImport: vi.fn(), removeBankImport: vi.fn(), updateBankEntryCategory: vi.fn() }));
+vi.mock('../lib/bankImportRepository', () => ({ saveBankImport: vi.fn(), removeBankImport: vi.fn(), updateBankEntry: vi.fn() }));
 const categories = [{ id: 'other', name: 'Otro' }, { id: 'dining', name: 'Restaurantes' }];
 const entry = { title: 'Café', amount: 8, category: 'dining', date: '2026-09-19' };
 const props = { householdId: 'h1', userId: 'u1', reports: [], loading: false, loadError: '', categories, month: '2026-09' };
@@ -39,7 +40,9 @@ describe('Bank report review and removal', () => {
 
         const movements = within(screen.getByRole('group', { name: 'Movimientos de previous.xlsx' }));
         fireEvent.change(movements.getByLabelText('Categoría del movimiento 1'), { target: { value: 'cm_reimbursement' } });
-        await waitFor(() => expect(updateBankEntryCategory).toHaveBeenCalledWith('h1', 'report1', 2, 'cm_reimbursement'));
+        await waitFor(() => expect(updateBankEntry).toHaveBeenCalledWith('h1', 'report1', {
+            index: 2, entryKey: bankEntryKey(entry), createdAt: undefined,
+        }, { category: 'cm_reimbursement' }));
         expect(await screen.findByText('Movimiento actualizado')).toBeInTheDocument();
         expect(saveBankImport).not.toHaveBeenCalled();
 
@@ -54,6 +57,24 @@ describe('Bank report review and removal', () => {
         readSheet.mockResolvedValue([['Fecha', 'Categoría', 'Subcategoría', 'Importe', 'Concepto'], ['19/09/2026', 'Ocio', 'Bares y restaurantes', '-8,00', 'Café'], ['19/09/2026', 'Ingresos', '', '100,00', 'Ingreso']]);
         saveBankImport.mockResolvedValue('id');
         removeBankImport.mockResolvedValue(undefined);
+    });
+    it('shows Otro when an imported movement uses a deleted category', () => {
+        const reports = [{ id: 'report1', fileName: 'previous.xlsx', entries: [{ ...entry, category: 'deleted' }] }];
+        render(<BankImports {...props} reports={reports} categories={[...categories].reverse()} />);
+        fireEvent.click(screen.getByRole('button', { name: 'previous.xlsx' }));
+        expect(screen.getByLabelText('Categoría del movimiento 1')).toHaveDisplayValue('Otro');
+    });
+    it('discards an open date editor when the report is replaced', () => {
+        const report = { id: 'report1', fileName: 'previous.xlsx', entries: [entry], createdAt: '2026-09-20T12:00:00Z' };
+        const { rerender } = render(<BankImports {...props} reports={[report]} />);
+        fireEvent.click(screen.getByRole('button', { name: report.fileName }));
+        fireEvent.click(screen.getByRole('button', { name: 'Editar fecha de Café' }));
+        fireEvent.change(screen.getByLabelText('Fecha de Café'), { target: { value: '2026-10-01' } });
+        expect(screen.getByRole('button', { name: 'Guardar fecha' })).toBeEnabled();
+        rerender(<BankImports {...props} reports={[{ ...report, createdAt: '2026-09-21T12:00:00Z' }]} />);
+        fireEvent.click(screen.getByRole('button', { name: report.fileName }));
+        expect(screen.getByRole('button', { name: 'Editar fecha de Café' })).toHaveTextContent('19/09/2026');
+        expect(screen.queryByRole('button', { name: 'Guardar fecha' })).not.toBeInTheDocument();
     });
     it('distinguishes the full report from the selected month and excludes reimbursements from both expense summaries', () => {
         const reports = [{ id: 'report1', fileName: 'previous.xlsx', entries: [

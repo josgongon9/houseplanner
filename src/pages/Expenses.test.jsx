@@ -2,6 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import Expenses from '../pages/Expenses';
 import * as StoreContext from '../context/StoreContext';
+import * as bankImportRepository from '../lib/bankImportRepository';
+import { bankEntryKey } from '../lib/bankImport';
 import useBankImports from '../hooks/useBankImports';
 vi.mock('../hooks/useBankImports', () => ({ default: vi.fn(() => ({ reports: [], loading: false, error: '' })) }));
 
@@ -42,10 +44,10 @@ describe('Expenses Financial Core', () => {
         { amount: 19.99, splitAmong: ['u1', 'u2'] },
     ])('settles $amount among $splitAmong without residual cents', async ({ amount, splitAmong }) => {
         vi.spyOn(window, 'confirm').mockReturnValue(true);
-        const addExpense = vi.fn();
+        const recordPersonalSettlement = vi.fn();
         let expenses = [{ id: 'e1', title: 'Compra', amount, payerId: 'u1', splitAmong, date: new Date().toISOString() }];
         const store = { recurringExpenses: [], householdMembers: members, user: { uid: 'u1' },
-            addExpense, household: { expenseCategories: [] } };
+            recordPersonalSettlement, household: { expenseCategories: [] } };
         StoreContext.useStore.mockReturnValue({ ...store, expenses });
         const { rerender } = render(<Expenses />);
         fireEvent.click(screen.getByText(/Saldos/i));
@@ -54,9 +56,8 @@ describe('Expenses Financial Core', () => {
             const buttons = screen.queryAllByRole('button', { name: 'MARCAR COMO PAGADO' });
             if (!buttons.length) break;
             fireEvent.click(buttons[0]);
-            const [title, paid, category, payerId, beneficiaries, splitMode, customAmounts, date] = addExpense.mock.lastCall;
-            expenses = [...expenses, { id: `payment-${payment}`, title, amount: paid, category, payerId,
-                splitAmong: beneficiaries, splitMode, customAmounts, date }];
+            const [{ recipientId, ...saved }] = recordPersonalSettlement.mock.lastCall;
+            expenses = [...expenses, { ...saved, id: `payment-${payment}`, category: 'settlement', splitAmong: [recipientId] }];
             StoreContext.useStore.mockReturnValue({ ...store, expenses });
             rerender(<Expenses />);
             await waitFor(() => expect(screen.queryByRole('button', { name: 'GUARDANDO…' })).not.toBeInTheDocument());
@@ -139,21 +140,28 @@ describe('Expenses Financial Core', () => {
         await waitFor(() => expect(updateRecurringExpense).toHaveBeenCalledWith('r1', expect.objectContaining({ chargeTo: 'people', splitMode: 'custom', splitAmong: ['u1', 'u2'], customAmounts: { u1: '79.99', u2: '0.01' } })));
     });
 
-    it('creates a recurring expense charged to the CM', async () => {
-        const addRecurringExpense = vi.fn();
+    it.each(['recurring tab', 'new expense form'])('saves one CM recurring rule from the %s before automatic generation', async source => {
+        const addRecurringExpense = vi.fn().mockResolvedValue('rule');
         const generateRecurringExpenses = vi.fn();
         StoreContext.useStore.mockReturnValue({ expenses: [], recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' }, addRecurringExpense, generateRecurringExpenses });
         render(<Expenses />);
-        fireEvent.click(screen.getByRole('button', { name: 'Gastos recurrentes' }));
-        fireEvent.click(screen.getByRole('button', { name: 'Nuevo' }));
+        if (source === 'recurring tab') {
+            fireEvent.click(screen.getByRole('button', { name: 'Gastos recurrentes' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Nuevo' }));
+        } else {
+            fireEvent.click(screen.getByRole('button', { name: 'Añadir gasto' }));
+            fireEvent.click(screen.getByText('Gasto Recurrente', { exact: true }));
+        }
         fireEvent.change(screen.getByLabelText('A cargo de'), { target: { value: 'common' } });
-        fireEvent.change(screen.getByPlaceholderText('Ej. Alquiler'), { target: { value: 'Recibo compartido' } });
+        fireEvent.change(screen.getByPlaceholderText(source === 'recurring tab' ? 'Ej. Alquiler' : 'Ej. Compra'), { target: { value: 'Recibo compartido' } });
         fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '80' } });
         fireEvent.change(screen.getByDisplayValue('Selecciona una categoría'), { target: { value: 'home' } });
         expect(screen.queryByText('Para quién')).not.toBeInTheDocument();
-        fireEvent.click(screen.getByRole('button', { name: '🔄 Crear Recurrente' }));
-        await waitFor(() => expect(addRecurringExpense).toHaveBeenCalledWith(expect.objectContaining({ title: 'Recibo compartido', amount: 80, chargeTo: 'common', payerId: 'u1', splitAmong: ['u1', 'u2', 'u3'], splitMode: 'equal', customAmounts: {} })));
-        await waitFor(() => expect(generateRecurringExpenses).toHaveBeenCalled());
+        const save = screen.getByRole('button', { name: /Crear (Gasto )?Recurrente/ });
+        fireEvent.click(save);
+        await waitFor(() => expect(save).not.toBeInTheDocument());
+        expect(addRecurringExpense).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Recibo compartido', amount: 80, chargeTo: 'common', payerId: 'u1', splitAmong: ['u1', 'u2', 'u3'], splitMode: 'equal', customAmounts: {} }));
+        expect(generateRecurringExpenses).not.toHaveBeenCalled();
     });
 
     it.each(['people', 'common'])('edits a %s recurring rule and preserves the chosen destination', async chargeTo => {
@@ -216,7 +224,7 @@ describe('Expenses Financial Core', () => {
         expect(generateRecurringExpenses).not.toHaveBeenCalled();
     });
 
-    it('opens the movement months of an imported report and only includes their expenses in those months', () => {
+    it('opens report months and moves an edited bank expense between monthly totals', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date(2026, 10, 26));
         const manual = { title: 'Manual', payerId: 'u1', splitAmong: ['u1', 'u2'], category: 'groceries' };
@@ -242,6 +250,33 @@ describe('Expenses Financial Core', () => {
         expect(screen.getByText('Total: 47,79 €')).toBeInTheDocument();
         expect(screen.getByText('Banco septiembre')).toBeInTheDocument();
         expect(screen.queryByText('Banco octubre')).not.toBeInTheDocument();
+
+        const update = vi.spyOn(bankImportRepository, 'updateBankEntry')
+            .mockRejectedValueOnce(new Error('Sin conexión')).mockResolvedValue(undefined);
+        fireEvent.click(screen.getByRole('button', { name: 'Editar fecha de Banco septiembre' }));
+        const date = screen.getByLabelText('Fecha de Banco septiembre');
+        expect(date).toHaveValue('2026-09-30');
+        fireEvent.change(date, { target: { value: '2026-11-02' } });
+        const saveDate = screen.getByRole('button', { name: 'Guardar fecha' });
+        expect(update).not.toHaveBeenCalled();
+        fireEvent.click(saveDate);
+        expect(await screen.findByRole('alert')).toHaveTextContent('Sin conexión');
+        expect(date).toHaveValue('2026-11-02');
+        expect(screen.getByText('Total: 47,79 €')).toBeInTheDocument();
+
+        fireEvent.click(saveDate);
+        expect(await screen.findByText('Movimiento trasladado a noviembre 2026')).toBeInTheDocument();
+        expect(update).toHaveBeenLastCalledWith('h1', 'report', { index: 0, entryKey: bankEntryKey(reports[0].entries[0]), createdAt: undefined }, { date: '2026-11-02' });
+        useBankImports.mockReturnValue({ reports: [{ ...reports[0], entries: [
+            { ...reports[0].entries[0], originalDate: '2026-09-30', date: '2026-11-02' },
+            reports[0].entries[1],
+        ] }], loading: false, error: '' });
+        view.rerender(<Expenses />);
+        expect(screen.getByText('Total: 0,00 €')).toBeInTheDocument();
+        expect(screen.queryByText('Banco septiembre')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: /^noviembre 2026 · 47,79\s€$/ }));
+        expect(screen.getByText('Total: 363,79 €')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Editar fecha de Banco septiembre' })).toHaveTextContent('02/11/2026');
 
         fireEvent.click(october);
         fireEvent.click(screen.getByRole('button', { name: 'Listado (1)' }));
@@ -378,14 +413,14 @@ describe('Expenses Financial Core', () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(now);
         vi.spyOn(window, 'confirm').mockReturnValue(true);
-        const addExpense = vi.fn();
+        const recordPersonalSettlement = vi.fn();
         const store = {
             expenses: [{
                 id: 'e1', title: 'Compra', amount: 50, payerId: 'u1',
                 splitAmong: ['u1', 'u2'], date: expectedDate,
             }],
             recurringExpenses: [], householdMembers: members, user: { uid: 'u1' },
-            addExpense, household: { expenseCategories: [] },
+            recordPersonalSettlement, household: { expenseCategories: [] },
         };
         StoreContext.useStore.mockReturnValue(store);
         const { container, rerender } = render(<Expenses />);
@@ -395,15 +430,15 @@ describe('Expenses Financial Core', () => {
         fireEvent.click(screen.getByText(/Saldos/i));
         fireEvent.click(screen.getByRole('button', { name: 'MARCAR COMO PAGADO' }));
 
-        expect(addExpense).toHaveBeenCalledExactlyOnceWith(
-            title, 25, 'settlement', 'u2', ['u1'], 'equal', {}, expectedDate
-        );
+        expect(recordPersonalSettlement).toHaveBeenCalledExactlyOnceWith({
+            title, amount: 25, payerId: 'u2', recipientId: 'u1', date: expectedDate,
+        });
 
         // Simulate the store receiving the saved payment, including its submitted date.
-        const [savedTitle, amount, category, payerId, splitAmong, splitMode, customAmounts, date] = addExpense.mock.calls[0];
+        const [{ recipientId, ...saved }] = recordPersonalSettlement.mock.lastCall;
         StoreContext.useStore.mockReturnValue({
             ...store,
-            expenses: [...store.expenses, { id: 's1', title: savedTitle, amount, category, payerId, splitAmong, splitMode, customAmounts, date }],
+            expenses: [...store.expenses, { ...saved, id: 's1', category: 'settlement', splitAmong: [recipientId] }],
         });
         rerender(<Expenses />);
         expect(await screen.findByText(/Todo cuadrado/i)).toBeInTheDocument();
@@ -457,10 +492,10 @@ describe('Expenses Financial Core', () => {
     it('blocks repeated payment clicks during a write and shows a failure without changing the balance', async () => {
         vi.spyOn(window, 'confirm').mockReturnValue(true);
         let rejectPayment;
-        const addExpense = vi.fn(() => new Promise((_, reject) => { rejectPayment = reject; }));
+        const recordPersonalSettlement = vi.fn(() => new Promise((_, reject) => { rejectPayment = reject; }));
         StoreContext.useStore.mockReturnValue({
             expenses: [{ id: 'expense', amount: 25, payerId: 'u1', splitAmong: ['u2'], date: new Date().toISOString() }],
-            recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' }, addExpense,
+            recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' }, recordPersonalSettlement,
         });
         render(<Expenses />);
         fireEvent.click(screen.getByText(/Saldos/i));
@@ -468,7 +503,7 @@ describe('Expenses Financial Core', () => {
         fireEvent.click(payment);
         expect(payment).toBeDisabled();
         fireEvent.click(payment);
-        expect(addExpense).toHaveBeenCalledOnce();
+        expect(recordPersonalSettlement).toHaveBeenCalledOnce();
         rejectPayment(new Error('Sin conexión'));
         expect(await screen.findByRole('alert')).toHaveTextContent('Sin conexión');
         expect(payment).toBeEnabled();
@@ -484,5 +519,82 @@ describe('Expenses Financial Core', () => {
         fireEvent.click(screen.getByText(/Saldos/i));
         expect(screen.getByText('+20.00€')).toBeInTheDocument();
         expect(screen.getAllByText('-10.00€')).toHaveLength(2);
+    });
+
+    it('displays the same indivisible cent in the person totals and balances', () => {
+        StoreContext.useStore.mockReturnValue({
+            expenses: [{ id: 'shared', amount: 0.01, payerId: 'u2', splitAmong: ['u2', 'u1'], date: new Date().toISOString() }],
+            recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' },
+        });
+        render(<Expenses />);
+        expect(screen.getByText('Total: 0,01 €')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Jose\s*0\.01€/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Maria\s*0\.00€/i })).toBeInTheDocument();
+        fireEvent.click(screen.getByText(/Saldos/i));
+        expect(screen.getByText('-0.01€').parentElement).toHaveTextContent('Jose');
+    });
+
+    it('orders expenses and settlements by accounting day and newest registration within each day', () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date(2026, 10, 28, 18));
+        const expense = { amount: 5, payerId: 'u1', splitAmong: ['u1', 'u2'], category: 'groceries' };
+        const payment = { amount: 2.5, payerId: 'u2', splitAmong: ['u1'], category: 'settlement' };
+        const store = {
+            expenses: [
+                { ...expense, id: 'old', title: 'Compra anterior', date: '2026-11-28T11:00:00.000Z' },
+                { ...payment, id: 'legacy', title: 'Liquidación anterior', date: '2026-11-28' },
+                { ...expense, id: 'later', title: 'Compra nueva', date: '2026-11-28T14:00:00.000Z', createdAt: '2026-11-28T14:00:00.000Z' },
+                { ...payment, id: 'backdated', title: 'Liquidación del día anterior', date: '2026-11-27', createdAt: '2026-11-28T16:00:00.000Z' },
+            ],
+            recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' },
+        };
+        StoreContext.useStore.mockReturnValue(store);
+        const { rerender } = render(<Expenses />);
+        const titles = () => screen.getAllByRole('heading', { level: 4 }).map(heading => heading.textContent);
+        expect(titles()).toEqual(['Compra nueva', 'Liquidación anterior', 'Compra anterior', 'Liquidación del día anterior']);
+
+        const saved = { ...payment, id: 'latest', title: 'Liquidación nueva', date: '2026-11-28', createdAt: '2026-11-28T15:00:00.000Z' };
+        StoreContext.useStore.mockReturnValue({ ...store, expenses: [...store.expenses, saved] });
+        rerender(<Expenses />);
+        expect(titles()[0]).toBe('Liquidación nueva');
+    });
+
+    it('shows the monthly average for elapsed months, full past years, and future years', () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date(2026, 3, 20, 12));
+        const expense = { payerId: 'u1', splitAmong: ['u1', 'u2'], category: 'groceries' };
+        StoreContext.useStore.mockReturnValue({
+            expenses: [
+                { ...expense, id: 'jan', amount: 100.01, date: '2026-01-18' },
+                { ...expense, id: 'apr', amount: 89.99, date: '2026-04-10' },
+                { ...expense, id: 'payment', category: 'settlement', amount: 55, date: '2026-04-11' },
+                { ...expense, id: 'jun', amount: 999, date: '2026-06-18' },
+                { ...expense, id: 'last-year', amount: 120.11, date: '2025-12-31' },
+            ],
+            recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' },
+        });
+        useBankImports.mockReturnValue({
+            reports: [{ id: 'report', entries: [
+                { category: 'other', amount: 51.01, date: '2026-02-09' },
+                { category: 'other', amount: 0.02, date: '2026-04-20' },
+                { category: 'cm_reimbursement', amount: 90, date: '2026-04-20' },
+                { category: 'other', amount: 12.89, date: '2025-12-24' },
+            ] }],
+            loading: false, error: '',
+        });
+        const { container } = render(<Expenses />);
+        fireEvent.click(screen.getByRole('button', { name: 'Ver Año' }));
+        const average = () => screen.getByText('Media mensual').querySelector('strong');
+        expect(average()).toHaveTextContent('60,26 €');
+        expect(screen.getByRole('button', { name: /^mar\s*0€$/i })).toBeEnabled();
+        expect(screen.getByRole('button', { name: /^jun$/i })).toBeDisabled();
+
+        fireEvent.click(container.querySelector('.lucide-chevron-left').closest('button'));
+        expect(average()).toHaveTextContent('11,08 €');
+        const nextYear = container.querySelector('.lucide-chevron-right').closest('button');
+        fireEvent.click(nextYear);
+        expect(average()).toHaveTextContent('60,26 €');
+        fireEvent.click(nextYear);
+        expect(average()).toHaveTextContent('—');
     });
 });

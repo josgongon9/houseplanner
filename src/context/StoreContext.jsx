@@ -6,7 +6,8 @@ import {
 } from "../lib/firebase";
 
 import { generateDueRecurringExpenses } from '../lib/recurringExpenses';
-import { editExpenseRecord, deleteExpenseRecord, editRecurringRecord } from '../lib/expenseRepository';
+import { editExpenseRecord, deleteExpenseRecord, editRecurringRecord, savePersonalSettlement } from '../lib/expenseRepository';
+import { DEFAULT_HOUSE_STATS_CATEGORIES, expenseCategories, OTHER_EXPENSE_CATEGORY } from '../lib/expenseCategories';
 import { clearMealStock } from '../lib/mealStockRepository';
 import useRecurringSchedule from '../hooks/useRecurringSchedule';
 
@@ -367,11 +368,13 @@ export const StoreProvider = ({ children }) => {
     // Expenses Actions
     const addExpense = async (title, amount, category, payerId, splitAmong, splitMode = 'equal', customAmounts = {}, date = null, chargeTo = 'people') => {
         if (!user || !household) return;
+        const createdAt = new Date().toISOString();
         await addDoc(collection(db, "expenses"), {
             title,
             amount: Number(amount),
             category,
-            date: date || new Date().toISOString(),
+            date: date || createdAt,
+            createdAt,
             householdId: household.id,
             payerId: payerId || user.uid, // Who paid?
             splitAmong: splitAmong || householdMembers.map(m => m.id), // Who is is for? (Array of IDs)
@@ -379,6 +382,11 @@ export const StoreProvider = ({ children }) => {
             customAmounts,
             chargeTo
         });
+    };
+
+    const recordPersonalSettlement = async payment => {
+        if (!user || !household) return;
+        await savePersonalSettlement(household.id, payment, expenses);
     };
 
     const switchHousehold = async (targetHouseholdId) => {
@@ -475,7 +483,7 @@ export const StoreProvider = ({ children }) => {
             icon: icon || '📦',
             color: '#64748B' // Default slate color
         };
-        const currentCategories = household.expenseCategories || [];
+        const currentCategories = expenseCategories(household);
         await updateDoc(doc(db, "households", household.id), {
             expenseCategories: [...currentCategories, newCategory]
         });
@@ -484,13 +492,13 @@ export const StoreProvider = ({ children }) => {
     const deleteExpenseCategory = async (categoryId) => {
         if (!user || !household || categoryId === 'other' || categoryId === 'settlement') return;
 
-        const currentCategories = household.expenseCategories || [];
+        const currentCategories = expenseCategories(household);
         const newCategories = currentCategories.filter(c => c.id !== categoryId);
 
         // Ensure 'other' still exists in the list as it's the fallback
         const hasOther = newCategories.some(c => c.id === 'other');
         if (!hasOther) {
-            newCategories.push({ id: 'other', name: 'Otro', icon: '📦', color: '#64748B' });
+            newCategories.push(OTHER_EXPENSE_CATEGORY);
         }
 
         const batch = writeBatch(db);
@@ -499,7 +507,7 @@ export const StoreProvider = ({ children }) => {
         const houseRef = doc(db, "households", household.id);
         batch.update(houseRef, {
             expenseCategories: newCategories,
-            houseStatsCategories: (household.houseStatsCategories || []).filter(id => id !== categoryId)
+            houseStatsCategories: (household.houseStatsCategories || DEFAULT_HOUSE_STATS_CATEGORIES).filter(id => id !== categoryId)
         });
 
         // 2. Reassign all expenses of this category to 'other'
@@ -507,6 +515,9 @@ export const StoreProvider = ({ children }) => {
         affectedExpenses.forEach(exp => {
             const expRef = doc(db, "expenses", exp.id);
             batch.update(expRef, { category: 'other' });
+        });
+        recurringExpenses.filter(rule => rule.category === categoryId).forEach(rule => {
+            batch.update(doc(db, "recurringExpenses", rule.id), { category: 'other' });
         });
 
         await batch.commit();
@@ -644,7 +655,7 @@ export const StoreProvider = ({ children }) => {
             user, userData, userRole, household, householdMembers, login, logout,
             createHousehold, joinHousehold,
             meals, menu, expenses, recurringExpenses,
-            addMeal, updateMealStock, clearStocks, updateMeal, deleteMeal, setMenuItem, addExpense, updateExpense, deleteExpense,
+            addMeal, updateMealStock, clearStocks, updateMeal, deleteMeal, setMenuItem, addExpense, updateExpense, deleteExpense, recordPersonalSettlement,
             addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, generateRecurringExpenses,
             addExpenseCategory, deleteExpenseCategory, updateAllExpenseCategories, updateHouseStatsCategories, updateHouseStatsPeriod, updateHouseStatsCategoryColor, updateHouseStatsPersons,
             // User Actions

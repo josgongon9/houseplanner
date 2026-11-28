@@ -1,49 +1,51 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
-import { expenseAllocation, validateExpenseAllocation } from '../lib/expenseAllocation';
+import { expenseAllocation, expenseSharesInCents, validateExpenseAllocation } from '../lib/expenseAllocation';
+import { DEFAULT_HOUSE_STATS_CATEGORIES, expenseCategories, OTHER_EXPENSE_CATEGORY } from '../lib/expenseCategories';
 import Avatar from '../components/Avatar';
 import CommonAccountBalances from '../components/CommonAccountBalances';
-import { isCommonExpense, pendingCents } from '../lib/commonAccount';
+import { cents, isCommonExpense, pendingCents } from '../lib/commonAccount';
 import BankImports from '../components/BankImports';
 import useBankImports from '../hooks/useBankImports';
 import { flattenBankImports } from '../lib/bankImport';
 import { Plus, ArrowLeft, DollarSign, TrendingUp, Calendar, User, Users, ArrowRightLeft, Check, X, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Lock, Unlock, Grid, PieChart as PieChartIcon, Trash, Edit, Divide, Percent, Zap, Flame, Droplets, BarChart2, Home, Settings, Palette, GripVertical, Repeat, ToggleLeft, ToggleRight } from 'lucide-react';
-import { format, parseISO, startOfMonth, endOfMonth, subMonths, addMonths, isSameMonth, startOfYear, endOfYear, eachMonthOfInterval, isFuture, isPast, isThisMonth, addYears, subYears } from 'date-fns';
+import { format, parseISO, startOfMonth, endOfMonth, subMonths, addMonths, isSameMonth, startOfYear, endOfYear, eachMonthOfInterval, isThisMonth, addYears, subYears } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip as RechartsTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, Brush } from 'recharts';
 
-const DEFAULT_CATEGORIES = [
-    { id: 'groceries', name: 'Supermercado', icon: '🛒', color: '#F97316' },
-    { id: 'dining', name: 'Restaurante', icon: '🍽️', color: '#3B82F6' },
-    { id: 'transport', name: 'Transporte', icon: '🚗', color: '#8B5CF6' },
-    { id: 'home', name: 'Hogar', icon: '🏠', color: '#F59E0B' },
-    { id: 'settlement', name: 'Liquidación', icon: '🤝', color: '#10B981' },
-    { id: 'GAS', name: 'Gas', icon: '🔥', color: '#EF4444' },
-    { id: 'AGUA', name: 'Agua', icon: '💧', color: '#3B82F6' },
-    { id: 'LUZ', name: 'Luz', icon: '⚡', color: '#F59E0B' },
-    { id: 'other', name: 'Otro', icon: '📦', color: '#64748B' }
-];
-
 const settlementTitle = date => `Liquidación ${format(date, 'MMMM', { locale: es })}`;
+const euro = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+
+function orderExpenseList(expenses) {
+    const lastLegacyTimes = new Map();
+    const entries = expenses.map(expense => {
+        const date = parseISO(expense.date);
+        const day = format(date, 'yyyy-MM-dd');
+        const createdAt = Date.parse(expense.createdAt);
+        const hasCreationTime = Number.isFinite(createdAt);
+        const legacySettlement = !hasCreationTime && expense.category === 'settlement' && expense.date.length === 10;
+        const time = hasCreationTime ? createdAt : date.getTime();
+        if (!hasCreationTime && !legacySettlement) lastLegacyTimes.set(day, Math.max(time, lastLegacyTimes.get(day) ?? time));
+        return { expense, day, time, legacySettlement };
+    });
+    // Date-only settlements have no recorded time. Place them after the older entries for the same day.
+    const orderTime = entry => entry.legacySettlement ? (lastLegacyTimes.get(entry.day) ?? entry.time) + 1 : entry.time;
+    return entries.sort((a, b) => b.day.localeCompare(a.day) || orderTime(b) - orderTime(a))
+        .map(({ expense }) => expense);
+}
 
 export default function Expenses() {
-    const { expenses, addExpense, updateExpense, deleteExpense, recurringExpenses, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, generateRecurringExpenses, householdMembers, user, household, addExpenseCategory, deleteExpenseCategory, updateAllExpenseCategories, updateHouseStatsCategories, updateHouseStatsPeriod, updateHouseStatsCategoryColor, updateHouseStatsPersons } = useStore();
+    const { expenses, addExpense, updateExpense, deleteExpense, recordPersonalSettlement, recurringExpenses, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, householdMembers, user, household, deleteExpenseCategory, updateAllExpenseCategories, updateHouseStatsCategories, updateHouseStatsPeriod, updateHouseStatsCategoryColor, updateHouseStatsPersons } = useStore();
     const [viewMode, setViewMode] = useState('month'); // 'month' | 'year'
     const [activeTab, setActiveTab] = useState('expenses'); // 'expenses' | 'balances' | 'charts' | 'house'
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const selectedMonth = format(currentMonth, 'yyyy-MM');
     const { reports: bankReports, loading: bankLoading, error: bankError } = useBankImports(household?.id, user?.uid);
-    const bankExpenses = useMemo(() => flattenBankImports(bankReports), [bankReports]);
+    const categories = expenseCategories(household);
+    const memberIds = useMemo(() => householdMembers.map(member => member.id), [householdMembers]);
+    const bankExpenses = useMemo(() => flattenBankImports(bankReports, categories), [bankReports, categories]);
     const allChartExpenses = useMemo(() => [...expenses, ...bankExpenses], [expenses, bankExpenses]);
     const monthlyBankExpenses = useMemo(() => bankExpenses.filter(exp => isSameMonth(parseISO(exp.date), currentMonth)), [bankExpenses, currentMonth]);
-    // Use stored categories if available, otherwise use defaults
-    const categories = useMemo(() => {
-        const storedCategories = household?.expenseCategories;
-        if (storedCategories && storedCategories.length > 0) {
-            return storedCategories;
-        }
-        return DEFAULT_CATEGORIES;
-    }, [household]);
 
     // Modal State
     const [showAdd, setShowAdd] = useState(false);
@@ -126,6 +128,7 @@ export default function Expenses() {
             return selectedPersons.some(uid => split.includes(uid));
         });
     }, [monthlyExpenses, selectedPersons]);
+    const expenseList = useMemo(() => orderExpenseList(filteredMonthlyExpenses), [filteredMonthlyExpenses]);
     const chartMonthlyExpenses = useMemo(() => [...filteredMonthlyExpenses, ...monthlyBankExpenses], [filteredMonthlyExpenses, monthlyBankExpenses]);
 
     // Handle opening modal for CREATE
@@ -197,15 +200,13 @@ export default function Expenses() {
                 }
                 await updateExpense(editingId, data);
             } else {
-                // Create the rule; only the actual current month can be generated now.
+                // The store's recurring schedule generates the expense when it sees the saved rule.
                 if (isRecurring) {
                     await addRecurringExpense({
                         ...data,
                         startMonth: recurringStartMonth,
                         endMonth: recurringEndMonth || null
                     });
-                    // Do not use the month being browsed to book future expenses.
-                    await generateRecurringExpenses(new Date());
                 } else {
                     // Use currentMonth but preserve today's day/time if we are in the current month
                     let expenseDate = new Date().toISOString();
@@ -243,7 +244,7 @@ export default function Expenses() {
         setSettlementBusy(true);
         setSettlementError(null);
         try {
-            await addExpense(settlementTitle(currentMonth), amount, 'settlement', debtor.id, [creditor.id], 'equal', {}, date);
+            await recordPersonalSettlement({ title: settlementTitle(currentMonth), amount, payerId: debtor.id, recipientId: creditor.id, date });
         } catch (error) {
             setSettlementError({ month: selectedMonth, message: error.message || 'No se pudo registrar la liquidación.' });
         } finally {
@@ -287,44 +288,25 @@ export default function Expenses() {
 
     // --- BALANCES LOGIC (Tricount Style) ---
     const balances = useMemo(() => {
-        const balanceMap = {};
-        const memberIds = householdMembers.map(member => member.id);
-        memberIds.forEach(id => balanceMap[id] = 0);
+        const balanceMap = new Map(memberIds.map(id => [id, 0]));
 
         monthlyExpenses.forEach(exp => {
             if (isCommonExpense(exp)) return;
-            const cost = Math.round(Number(exp.amount) * 100);
             const payer = exp.payerId;
-            const beneficiaries = exp.splitAmong?.length ? exp.splitAmong : memberIds;
-
-            if (!balanceMap.hasOwnProperty(payer)) balanceMap[payer] = 0;
-            balanceMap[payer] += cost;
-
-            if (exp.splitMode === 'custom' && exp.customAmounts) {
-                Object.entries(exp.customAmounts).forEach(([uid, amt]) => {
-                    if (!balanceMap.hasOwnProperty(uid)) balanceMap[uid] = 0;
-                    balanceMap[uid] -= Math.round(Number(amt) * 100);
-                });
-            } else {
-                // Keep the sum exact: allocate indivisible cents in stable ID order.
-                const orderedBeneficiaries = beneficiaries.length ? [...beneficiaries].sort() : [payer];
-                const splitAmount = Math.floor(cost / orderedBeneficiaries.length);
-                const remainder = cost - splitAmount * orderedBeneficiaries.length;
-                orderedBeneficiaries.forEach((uid, index) => {
-                    if (!balanceMap.hasOwnProperty(uid)) balanceMap[uid] = 0;
-                    balanceMap[uid] -= splitAmount + (index < remainder ? 1 : 0);
-                });
-            }
+            balanceMap.set(payer, (balanceMap.get(payer) ?? 0) + cents(exp.amount));
+            expenseSharesInCents(exp, memberIds).forEach(([uid, share]) => {
+                balanceMap.set(uid, (balanceMap.get(uid) ?? 0) - share);
+            });
         });
 
-        return Object.entries(balanceMap)
+        return [...balanceMap]
             .map(([uid, amount]) => ({
                 uid,
                 amount: amount / 100,
                 member: householdMembers.find(m => m.id === uid) || { id: uid, displayName: 'Ex-miembro' }
             }))
             .sort((a, b) => b.amount - a.amount);
-    }, [monthlyExpenses, householdMembers]);
+    }, [monthlyExpenses, householdMembers, memberIds]);
 
     const transactions = useMemo(() => {
         let debtList = [];
@@ -374,60 +356,39 @@ export default function Expenses() {
 
     // --- YEAR OVERVIEW DATA ---
     const yearMonths = useMemo(() => {
+        if (viewMode !== 'year') return [];
         const start = startOfYear(currentMonth);
         const end = endOfYear(currentMonth);
-        return eachMonthOfInterval({ start, end });
-    }, [currentMonth]);
-
-    const getMonthTotal = (monthDate) => {
-        return allChartExpenses
-            .filter(e => isSameMonth(parseISO(e.date), monthDate) && e.category !== 'settlement')
-            .reduce((acc, curr) => acc + Number(curr.amount), 0);
-    };
+        const totals = Array(12).fill(0);
+        for (const expense of allChartExpenses) {
+            if (expense.category === 'settlement') continue;
+            const date = parseISO(expense.date);
+            if (date.getFullYear() === currentMonth.getFullYear()) totals[date.getMonth()] += cents(expense.amount);
+        }
+        return eachMonthOfInterval({ start, end }).map(month => ({ month, totalCents: totals[month.getMonth()] }));
+    }, [allChartExpenses, currentMonth, viewMode]);
+    const today = new Date();
+    const elapsedMonths = yearMonths.filter(({ month }) => month <= today);
+    const averageMonthlyExpense = elapsedMonths.length
+        ? elapsedMonths.reduce((sum, { totalCents }) => sum + totalCents, 0) / elapsedMonths.length / 100
+        : null;
 
     const individualPaid = useMemo(() => {
-        const expenseMap = {};
-        householdMembers.forEach(m => expenseMap[m.id] = 0);
+        const expenseMap = new Map(memberIds.map(id => [id, 0]));
 
         filteredMonthlyExpenses.forEach(exp => {
             if (exp.category === 'settlement') return;
-
-            let splitAmong = exp.splitAmong || [];
-            // Fallback: If no split specified, assume everyone split it equal
-            if (splitAmong.length === 0) {
-                splitAmong = householdMembers.map(m => m.id);
-            }
-
-            const splitMode = exp.splitMode || 'equal';
-            const customAmounts = exp.customAmounts || {};
-            const amount = Number(exp.amount);
-
-            if (splitMode === 'custom') {
-                const hasCustom = Object.keys(customAmounts).length > 0;
-                if (hasCustom) {
-                    Object.entries(customAmounts).forEach(([uid, amt]) => {
-                        expenseMap[uid] = (expenseMap[uid] || 0) + Number(amt);
-                    });
-                } else {
-                    const perPerson = amount / splitAmong.length;
-                    splitAmong.forEach(uid => {
-                        expenseMap[uid] = (expenseMap[uid] || 0) + perPerson;
-                    });
-                }
-            } else {
-                const perPerson = splitAmong.length > 0 ? amount / splitAmong.length : 0;
-                splitAmong.forEach(uid => {
-                    expenseMap[uid] = (expenseMap[uid] || 0) + perPerson;
-                });
-            }
+            expenseSharesInCents(exp, memberIds).forEach(([uid, share]) => {
+                expenseMap.set(uid, (expenseMap.get(uid) ?? 0) + share);
+            });
         });
 
-        return Object.entries(expenseMap).map(([uid, amount]) => ({
+        return [...expenseMap].map(([uid, amount]) => ({
             uid,
-            amount,
+            amount: amount / 100,
             member: householdMembers.find(m => m.id === uid)
         })).sort((a, b) => b.amount - a.amount);
-    }, [filteredMonthlyExpenses, householdMembers]);
+    }, [filteredMonthlyExpenses, householdMembers, memberIds]);
 
     const individualChartData = useMemo(() => {
         const colors = ['#10B981', '#3B82F6', '#F59E0B', '#F97316', '#8B5CF6', '#EC4899'];
@@ -458,7 +419,7 @@ export default function Expenses() {
             }
         });
 
-        const chartCategories = categories.some(c => c.id === 'other') ? categories : [...categories, { id: 'other', name: 'Otro', icon: '📦', color: '#64748B' }];
+        const chartCategories = categories.some(c => c.id === 'other') ? categories : [...categories, OTHER_EXPENSE_CATEGORY];
         return chartCategories
             .filter(c => c.id !== 'settlement' && data[c.id] > 0)
             .map(c => ({
@@ -471,7 +432,7 @@ export default function Expenses() {
     }, [chartMonthlyExpenses, categories]);
 
     const statsCategoryIds = useMemo(() => {
-        return household?.houseStatsCategories || ['LUZ', 'AGUA', 'GAS'];
+        return household?.houseStatsCategories || DEFAULT_HOUSE_STATS_CATEGORIES;
     }, [household]);
 
     const statsCategories = useMemo(() => {
@@ -708,7 +669,7 @@ export default function Expenses() {
                         {viewMode === 'month' && (
                             <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
                                 <span className="text-[10px] text-slate-400 font-medium">
-                                    Total: {totalMonthly.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })}
+                                    Total: {euro.format(totalMonthly)}
                                 </span>
                                 {isMonthSettled && (
                                     <span className="text-[10px] text-green-400 font-bold bg-green-500/10 px-2 py-0.5 rounded-full border border-green-500/30 flex items-center gap-1">
@@ -716,6 +677,11 @@ export default function Expenses() {
                                     </span>
                                 )}
                             </div>
+                        )}
+                        {viewMode === 'year' && (
+                            <p className="mt-1 text-xs text-slate-400">
+                                Media mensual <strong className="ml-1 text-slate-200">{averageMonthlyExpense === null ? '—' : euro.format(averageMonthlyExpense)}</strong>
+                            </p>
                         )}
                     </div>
                     <button
@@ -730,11 +696,11 @@ export default function Expenses() {
             {/* === YEAR OVERVIEW === */}
             {viewMode === 'year' && (
                 <div className="grid grid-cols-3 gap-3 animate-in fade-in zoom-in-95 duration-200">
-                    {yearMonths.map(month => {
-                        const mTotal = getMonthTotal(month);
-                        const isCurrent = isThisMonth(month);
-                        const isPassed = isPast(month) && !isCurrent;
-                        const isFut = isFuture(month);
+                    {yearMonths.map(({ month, totalCents }) => {
+                        const mTotal = totalCents / 100;
+                        const isCurrent = isSameMonth(month, today);
+                        const isFut = month > today;
+                        const isPassed = !isCurrent && !isFut;
 
                         return (
                             <button
@@ -775,6 +741,12 @@ export default function Expenses() {
                             >
                                 Listado ({filteredMonthlyExpenses.length})
                             </button>
+                            <button
+                                onClick={() => setActiveTab('balances')}
+                                className={`shrink-0 sm:flex-1 min-h-[44px] px-3 py-2 text-sm whitespace-nowrap font-bold rounded-lg transition-all ${activeTab === 'balances' ? 'bg-emerald-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+                            >
+                                Saldos {hasPendingBalances && <span aria-label="Importes pendientes" className="ml-1 w-2 h-2 bg-red-500 rounded-full inline-block"></span>}
+                            </button>
                             <button onClick={() => setActiveTab('bank')} className={`shrink-0 sm:flex-1 min-h-[44px] px-3 py-2 text-sm whitespace-nowrap font-bold rounded-lg transition-all ${activeTab === 'bank' ? 'bg-emerald-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}>
                                 Cuenta común ({monthlyBankExpenses.length})
                             </button>
@@ -783,12 +755,6 @@ export default function Expenses() {
                                 className={`shrink-0 sm:flex-1 min-h-[44px] px-3 py-2 text-sm whitespace-nowrap font-bold rounded-lg transition-all ${activeTab === 'charts' ? 'bg-emerald-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
                             >
                                 Gráficos
-                            </button>
-                            <button
-                                onClick={() => setActiveTab('balances')}
-                                className={`shrink-0 sm:flex-1 min-h-[44px] px-3 py-2 text-sm whitespace-nowrap font-bold rounded-lg transition-all ${activeTab === 'balances' ? 'bg-emerald-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-                            >
-                                Saldos {hasPendingBalances && <span aria-label="Importes pendientes" className="ml-1 w-2 h-2 bg-red-500 rounded-full inline-block"></span>}
                             </button>
                             <button
                                 onClick={() => setActiveTab('recurring')}
@@ -1001,7 +967,7 @@ export default function Expenses() {
                                     <p>No hay gastos para mostrar.</p>
                                 </div>
                             ) : (
-                                filteredMonthlyExpenses.map(exp => {
+                                expenseList.map(exp => {
                                     const payer = householdMembers.find(m => m.id === exp.payerId);
                                     const isSettlement = exp.category === 'settlement';
 
@@ -1770,8 +1736,6 @@ export default function Expenses() {
                                                 await updateRecurringExpense(editingRecurringId, data);
                                             } else {
                                                 await addRecurringExpense(data);
-                                                // Generate for current month immediately
-                                                await generateRecurringExpenses(new Date());
                                             }
                                             setShowRecurringForm(false);
                                             setEditingRecurringId(null);

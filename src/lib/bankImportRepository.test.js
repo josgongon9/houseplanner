@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { saveBankImport, removeBankImport, updateBankEntryCategory } from './bankImportRepository';
+import { saveBankImport, removeBankImport, updateBankEntry } from './bankImportRepository';
+import { bankEntryKey, bankReportId, countOverlappingEntries } from './bankImport';
 import { runTransaction, deleteDoc } from './firebase';
 vi.mock('./firebase', () => ({ db: {}, doc: (_, ...parts) => parts.join('/'), runTransaction: vi.fn(), deleteDoc: vi.fn() }));
 const report = { fileName: 'test.xlsx', entries: [{ title: 'Compra', date: '2026-09-19', amount: 25, category: 'other' }] };
+const target = (entry, index = 0, createdAt) => ({ index, entryKey: bankEntryKey(entry), createdAt });
 
 describe('Atomic bank reports, isolated from manual expenses', () => {
     beforeEach(() => vi.resetAllMocks());
@@ -10,8 +12,44 @@ describe('Atomic bank reports, isolated from manual expenses', () => {
         const update = vi.fn();
         const entries = [report.entries[0], { ...report.entries[0], title: 'Reembolso' }];
         runTransaction.mockImplementation(async (_, action) => action({ get: async () => ({ exists: () => true, data: () => ({ entries }) }), update }));
-        await updateBankEntryCategory('h1', 'r1', 1, 'cm_reimbursement');
+        await updateBankEntry('h1', 'r1', target(entries[1], 1), { category: 'cm_reimbursement' });
         expect(update).toHaveBeenCalledWith('households/h1/bankExpenseImports/r1', { entries: [entries[0], { ...entries[1], category: 'cm_reimbursement' }] });
+    });
+    it('keeps the source date for matching imports while updating the booked date and category independently', async () => {
+        let entries = [...report.entries, { ...report.entries[0], title: 'Otra compra' }];
+        const originalEntries = entries;
+        const update = vi.fn((_, payload) => { entries = payload.entries; });
+        runTransaction.mockImplementation(async (_, action) => action({ get: async () => ({ exists: () => true, data: () => ({ entries }) }), update }));
+
+        const movement = target(originalEntries[0]);
+        await updateBankEntry('h1', 'r1', movement, { date: '2026-10-01' });
+        await updateBankEntry('h1', 'r1', movement, { category: 'cm_reimbursement' });
+        await updateBankEntry('h1', 'r1', movement, { date: '2026-11-02' });
+
+        expect(entries).toEqual([
+            { ...originalEntries[0], date: '2026-11-02', originalDate: '2026-09-19', category: 'cm_reimbursement' },
+            originalEntries[1],
+        ]);
+        expect(await bankReportId(entries)).toBe(await bankReportId(originalEntries));
+        expect(countOverlappingEntries([originalEntries[0]], [{ entries }])).toBe(1);
+    });
+    it('rejects stale edits when a report is reimported with reordered rows', async () => {
+        const entries = [report.entries[0], { ...report.entries[0], title: 'Otra compra' }];
+        const reordered = [...entries].reverse();
+        const id = await bankReportId(entries);
+        expect(await bankReportId(reordered)).toBe(id);
+        const update = vi.fn();
+        runTransaction.mockImplementation(async (_, action) => action({
+            get: async () => ({ exists: () => true, data: () => ({ entries: reordered, createdAt: 'new-import' }) }),
+            update,
+        }));
+        await expect(updateBankEntry('h1', id, target(entries[0], 0, 'old-import'), { date: '2026-11-02' })).rejects.toThrow('El informe ha cambiado');
+        await expect(updateBankEntry('h1', id, target(entries[0], 0, 'new-import'), { category: 'dining' })).rejects.toThrow('El informe ha cambiado');
+        expect(update).not.toHaveBeenCalled();
+    });
+    it('rejects impossible dates before writing to the report', async () => {
+        await expect(updateBankEntry('h1', 'r1', target(report.entries[0]), { date: '2026-02-30' })).rejects.toThrow('Fecha no válida');
+        expect(runTransaction).not.toHaveBeenCalled();
     });
     it('writes one report in the household bank collection, never the expense collection', async () => {
         const set = vi.fn();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bankCategory, bankAmount, bankDate, parseBankRows, bankReportId, countOverlappingEntries } from './bankImport';
+import { bankCategory, bankAmount, bankDate, parseBankRows, bankReportId, countOverlappingEntries, flattenBankImports } from './bankImport';
 
 const categories = [{ id: 'groceries', name: 'Supermercados' }, { id: 'dining', name: 'Restaurantes' }, { id: 'leisure', name: 'OCIO' }, { id: 'home', name: 'Hogar' }, { id: 'other', name: 'Otro' }, { id: 'settlement', name: 'Liquidación' }];
 const header = [null, 'Fecha', 'Producto', 'Entidad', 'Categoría', 'Subcategoría', 'Importe', 'Concepto', 'Observaciones'];
@@ -42,5 +42,14 @@ describe('BBVA detailed movement import', () => {
         expect(await bankReportId(entries)).toBe(await bankReportId([...entries].reverse().map(e => ({ ...e, category: 'other' }))));
         expect(await bankReportId(entries)).not.toBe(await bankReportId(entries.slice(1)));
         expect(countOverlappingEntries(entries, [{ entries: entries.slice(1) }])).toBe(2);
+    });
+    it('includes movements whose category was deleted under Otro in expense totals', () => {
+        const report = { id: 'r1', entries: [
+            { category: 'deleted', amount: 25, date: '2026-09-19' },
+            { category: 'cm_reimbursement', amount: 30, date: '2026-09-19' },
+        ] };
+        expect(flattenBankImports([report], categories)).toEqual([
+            expect.objectContaining({ category: 'other', amount: 25 }),
+        ]);
     });
 });

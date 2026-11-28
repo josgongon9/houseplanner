@@ -1,5 +1,5 @@
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { editExpenseRecord, deleteExpenseRecord, editRecurringRecord } from './expenseRepository';
+import { editExpenseRecord, deleteExpenseRecord, editRecurringRecord, savePersonalSettlement } from './expenseRepository';
 import { runTransaction } from './firebase';
 import { pendingCents } from './commonAccount';
 vi.mock('./firebase', () => ({ db: {}, doc: (_, ...parts) => parts.join('/'), runTransaction: vi.fn() }));
@@ -50,5 +50,60 @@ describe('Expense edits use current persisted balances', () => {
         await expect(editRecurringRecord('h2', 'r1', { chargeTo: 'people' })).rejects.toThrow();
         expect(update).not.toHaveBeenCalled();
         expect(remove).not.toHaveBeenCalled();
+    });
+});
+
+describe('Personal settlement storage', () => {
+    const payment = { title: 'Liquidación octubre', amount: 25, payerId: 'u2', recipientId: 'u1', date: '2026-10-01' };
+    let records;
+
+    beforeEach(() => {
+        records = new Map();
+        let revision = 0;
+        runTransaction.mockImplementation(async (_, action) => {
+            while (true) {
+                const readRevision = revision;
+                const snapshot = new Map(records);
+                const writes = new Map();
+                await action({
+                    get: async ref => ({ exists: () => snapshot.has(ref), data: () => snapshot.get(ref) }),
+                    set: (ref, value) => writes.set(ref, value),
+                });
+                if (readRevision !== revision) continue;
+                if (writes.size) {
+                    writes.forEach((value, ref) => records.set(ref, value));
+                    revision++;
+                }
+                return;
+            }
+        });
+    });
+
+    it('records the same payment once when two sessions still see it as pending', async () => {
+        await Promise.all([
+            savePersonalSettlement('h1', payment, []),
+            savePersonalSettlement('h1', { ...payment, date: '2026-10-02' }, [{ id: 'unrelated', category: 'groceries' }]),
+        ]);
+        expect([...records.values()]).toEqual([expect.objectContaining({
+            householdId: 'h1', amount: 25, category: 'settlement', payerId: 'u2', splitAmong: ['u1'],
+            createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+        })]);
+        await expect(savePersonalSettlement('h1', { ...payment, amount: 20 }, [])).rejects.toThrow('El saldo ha cambiado');
+    });
+
+    it('allows a new payment to the same person after the household sees the previous one', async () => {
+        await savePersonalSettlement('h1', payment, []);
+        const current = [...records].map(([ref, record]) => ({ ...record, id: ref.split('/')[1] }));
+        await savePersonalSettlement('h1', payment, current);
+        await savePersonalSettlement('h1', payment, current);
+        expect(records.size).toBe(2);
+    });
+
+    it('keeps a payment moved to another month and allows settling the original month', async () => {
+        await savePersonalSettlement('h1', payment, []);
+        const [ref, original] = [...records][0];
+        records.set(ref, { ...original, date: '2026-11-01' });
+        await savePersonalSettlement('h1', payment, [{ ...records.get(ref), id: ref.split('/')[1] }]);
+        expect([...records.values()].map(record => record.date)).toEqual(['2026-11-01', '2026-10-01']);
     });
 });

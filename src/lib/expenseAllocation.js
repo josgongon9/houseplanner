@@ -1,5 +1,17 @@
 import { cents } from './commonAccount';
 
+export function expenseSharesInCents(expense, householdMemberIds) {
+    const customShares = expense.splitMode === 'custom' ? Object.entries(expense.customAmounts || {}) : [];
+    if (customShares.length) return customShares.map(([id, amount]) => [id, cents(amount)]);
+
+    const beneficiaries = expense.splitAmong?.length ? expense.splitAmong : householdMemberIds;
+    const ids = beneficiaries.length ? [...beneficiaries].sort() : [expense.payerId];
+    const total = cents(expense.amount);
+    const share = Math.floor(total / ids.length);
+    const remainder = total - share * ids.length;
+    return ids.map((id, index) => [id, share + (index < remainder ? 1 : 0)]);
+}
+
 export function validateExpenseAllocation(expense) {
     if (!Number.isFinite(Number(expense.amount)) || cents(expense.amount) <= 0) throw new Error('El importe debe ser mayor que cero.');
     if (!expense.payerId) throw new Error('Selecciona quién pagó.');

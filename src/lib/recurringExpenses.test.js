@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateDueRecurringExpenses } from './recurringExpenses';
+import { deleteExpenseRecord } from './expenseRepository';
 import { getDocs, runTransaction } from './firebase';
 vi.mock('./firebase', () => ({ db: {}, collection: (_, name) => name, query: (...args) => args, where: vi.fn(), doc: (_, ...parts) => parts.join('/'), getDocs: vi.fn(), runTransaction: vi.fn() }));
 const rule = { title: 'Alquiler', amount: 800, category: 'home', payerId: 'u1', splitAmong: ['u1', 'u2'], startMonth: '2026-09', endMonth: null, householdId: 'h1', active: true };
@@ -39,5 +40,29 @@ describe('Recurring expense due dates', () => {
         runTransaction.mockImplementation(async (_, action) => action({ get: async ref => ref.startsWith('recurringExpenses/') ? { exists: () => true, data: () => common } : { exists: () => false }, set }));
         await generateDueRecurringExpenses('h1', new Date(2026, 8, 1), new Date(2026, 8, 28));
         expect(set).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ chargeTo: 'common', payerId: 'u1', amount: 800 }));
+    });
+    it.each(['legacy-id', 'recurring_h1_r1_2026-10'])('keeps deleted occurrence %s out of generation and preserves the next month', async expenseId => {
+        const rulePath = 'recurringExpenses/r1';
+        const expensePath = 'expenses/' + expenseId;
+        const records = new Map([
+            [rulePath, rule],
+            [expensePath, { ...rule, recurringId: 'r1', recurringMonth: '2026-10' }],
+        ]);
+        getDocs.mockImplementation(async ([type]) => type === 'recurringExpenses'
+            ? snapshot([['r1', records.get(rulePath)]]) : snapshot([]));
+        runTransaction.mockImplementation(async (_, action) => action({
+            get: async ref => ({ exists: () => records.has(ref), data: () => records.get(ref) }),
+            set: (ref, value) => records.set(ref, value),
+            update: (ref, changes) => records.set(ref, { ...records.get(ref), ...changes }),
+            delete: ref => records.delete(ref),
+        }));
+
+        await deleteExpenseRecord('h1', expenseId);
+        expect(records.get(rulePath).skippedMonths).toEqual(['2026-10']);
+        expect(records.has(expensePath)).toBe(false);
+        await generateDueRecurringExpenses('h1', new Date(2026, 9, 15), new Date(2026, 9, 15));
+        expect(records.has('expenses/recurring_h1_r1_2026-10')).toBe(false);
+        await generateDueRecurringExpenses('h1', new Date(2026, 10, 15), new Date(2026, 10, 15));
+        expect(records.get('expenses/recurring_h1_r1_2026-11')).toMatchObject({ recurringId: 'r1', amount: 800 });
     });
 });

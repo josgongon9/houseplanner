@@ -4,7 +4,7 @@ Disponible en Gastos → Cuenta común en pantallas de al menos 1024 px. Los mov
 
 Se lee la tabla detallada identificada por Fecha, Categoría, Subcategoría, Importe y Concepto; nunca el resumen. Se importan todos los importes negativos (incluidas autotransferencias, Bizum y retiradas), como importes positivos en la app. Los ingresos, abonos y ceros se excluyen. Las fechas se conservan para imputar cada movimiento a su mes.
 
-Categorías: Bares y restaurantes → Restaurante(s); Alimentación → Supermercado(s). Después se busca la categoría, luego subcategoría, entre las categorías actuales del hogar, ignorando tildes y mayúsculas; finalmente Otro. No se crean categorías. La categoría puede corregirse en la revisión previa.
+Categorías: Bares y restaurantes → Restaurante(s); Alimentación → Supermercado(s). Después se busca la categoría, luego subcategoría, entre las categorías actuales del hogar, ignorando tildes y mayúsculas; finalmente Otro. No se crean categorías. La categoría puede corregirse en la revisión previa y en el informe guardado. Al editar la fecha de un movimiento guardado, el gasto se imputa al nuevo mes y la fecha original se conserva para detectar coincidencias con otros informes.
 
 El XLSX se procesa en el navegador; no se almacena el fichero original. Los movimientos se guardan en `households/{householdId}/bankExpenseImports/{sha256}`. Cada documento contiene el nombre del fichero, fecha y autor de importación y una lista de movimientos. No contiene pagador, beneficiarios ni división. Cada alta y borrado es atómico. Máximo: 10 MB de XLSX, 3000 movimientos y 700 KB de datos por informe; para informes mayores se solicita reducir el periodo.
 
@@ -29,8 +29,11 @@ match /households/{householdId}/bankExpenseImports/{importId} {
     && request.resource.data.entries is list
     && request.resource.data.entries.size() > 0
     && request.resource.data.entries.size() <= 3000;
-  allow update: if false;
+  allow update: if bankImportMember()
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['entries'])
+    && request.resource.data.entries is list
+    && request.resource.data.entries.size() == resource.data.entries.size();
 }
 ```
 
-Verificar con un miembro del hogar la lectura, creación y borrado, y denegar acceso a usuarios de otro hogar. Un error de permisos se muestra en la pestaña y no afecta a las operaciones manuales. No se ha modificado ni desplegado ninguna regla remota.
+Verificar con un miembro del hogar la lectura, creación, edición y borrado, y denegar acceso a usuarios de otro hogar. Un error de permisos se muestra en la pestaña y no afecta a las operaciones manuales. No se ha modificado ni desplegado ninguna regla remota.

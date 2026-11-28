@@ -57,7 +57,7 @@ export function parseBankRows(rows, categories) {
     return { entries, excluded };
 }
 
-export const bankEntryKey = entry => JSON.stringify([entry.date, entry.title, Math.round(entry.amount * 100)]);
+export const bankEntryKey = entry => JSON.stringify([entry.originalDate ?? entry.date, entry.title, Math.round(entry.amount * 100)]);
 export async function bankReportId(entries) {
     const text = JSON.stringify(entries.map(bankEntryKey).sort());
     const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -80,6 +80,16 @@ export function countOverlappingEntries(entries, imports) {
 
 export const isBankExpense = entry => entry.category !== 'cm_reimbursement';
 
-export function flattenBankImports(imports) {
-    return imports.flatMap(report => report.entries.map((entry, index) => ({ ...entry, id: `${report.id}-${index}`, importId: report.id, source: 'bank' }))).filter(isBankExpense);
+export function bankEntryCategory(category, categories) {
+    return category === 'cm_reimbursement' || categories.some(item => item.id === category && item.id !== 'settlement') ? category : 'other';
+}
+
+export function flattenBankImports(imports, categories) {
+    return imports.flatMap(report => report.entries.map((entry, index) => ({
+        ...entry,
+        category: categories ? bankEntryCategory(entry.category, categories) : entry.category,
+        id: `${report.id}-${index}`,
+        importId: report.id,
+        source: 'bank',
+    }))).filter(isBankExpense);
 }
