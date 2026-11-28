@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Check, ChevronDown, Pencil, Upload, Trash2, X } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { parseBankRows, bankEntryCategory, bankEntryKey, bankReportId, countOverlappingEntries, isBankExpense } from '../lib/bankImport';
+import { parseBankRows, bankEntryCategory, bankEntryKey, bankReportId, countOverlappingEntries, duplicateBankFileNameMessage, isBankExpense, normalizeBankFileName } from '../lib/bankImport';
 import { saveBankImport, removeBankImport, updateBankEntry } from '../lib/bankImportRepository';
 
 const euro = value => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(value);
@@ -113,13 +113,13 @@ function ImportedReport({ report, entries, month, categories, busy, onSelectMont
             <button type="button" disabled={busy} aria-label={`Eliminar informe ${report.fileName}`} onClick={() => onRemove(report)} className={`${buttonClass} shrink-0 text-rose-300`}><Trash2 size={18} /></button>
         </div>
         <div id={movementsId} hidden={!expanded}>
-            {expanded && (entries.length > 0 ? (
+            {expanded && (
                 <fieldset disabled={busy} aria-label={`Movimientos de ${report.fileName}`} className="mt-3 min-w-0">
                     <EntriesTable entries={entries} categories={categories}
                         onCategoryChange={(index, category) => onEntryChange(report, entries[index], { category })}
                         onDateChange={(index, date) => onEntryChange(report, entries[index], { date })} />
                 </fieldset>
-            ) : <p className="mt-3 px-2 text-sm text-slate-400">Sin movimientos en el informe este mes</p>)}
+            )}
         </div>
     </div>;
 }
@@ -130,14 +130,19 @@ export default function BankImports({ householdId, userId, categories, reports, 
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
     const [allowOverlap, setAllowOverlap] = useState(false);
+    const hasFileName = fileName => {
+        const name = normalizeBankFileName(fileName);
+        return reports.some(report => normalizeBankFileName(report.fileName) === name);
+    };
+    const nameConflict = preview && hasFileName(preview.fileName);
+    const visibleError = error || loadError || (nameConflict ? duplicateBankFileNameMessage : '');
     const overlap = preview ? countOverlappingEntries(preview.entries, reports) : 0;
     const monthlyReports = reports.map(report => ({
         report,
         entries: report.entries.flatMap((entry, entryIndex) => entry.date.slice(0, 7) === month ? [{ ...entry, entryIndex }] : [])
             .sort((a, b) => b.date.localeCompare(a.date))
-    }));
-    const monthlyEntries = monthlyReports.flatMap(({ entries }) => entries);
-    const monthlyExpenses = monthlyEntries.filter(isBankExpense);
+    })).filter(({ entries }) => entries.length > 0);
+    const monthlyExpenses = monthlyReports.flatMap(({ entries }) => entries.filter(isBankExpense));
     const monthLabel = format(parseISO(month), 'MMMM yyyy', { locale: es });
 
     const changeEntry = async (report, entry, changes) => {
@@ -165,6 +170,7 @@ export default function BankImports({ householdId, userId, categories, reports, 
         setError(''); setMessage(''); setPreview(null); setAllowOverlap(false); setBusy(true);
         try {
             if (!/\.xlsx$/i.test(file.name)) throw new Error('Selecciona un fichero .xlsx.');
+            if (hasFileName(file.name)) throw new Error(duplicateBankFileNameMessage);
             if (file.size > 10 * 1024 * 1024) throw new Error('El fichero supera los 10 MB. Exporta un periodo más corto.');
             const { readSheet } = await import('read-excel-file/browser');
             const parsed = parseBankRows(await readSheet(file), categories);
@@ -196,7 +202,7 @@ export default function BankImports({ householdId, userId, categories, reports, 
                 <input aria-label="Importar informe BBVA" className="sr-only" type="file" accept=".xlsx" disabled={busy || loading || !!loadError} onChange={readFile} />
             </label>
         </div>
-        {(error || loadError) && <p role="alert" className="text-rose-300">{error || loadError}</p>}
+        {visibleError && <p role="alert" className="text-rose-300">{visibleError}</p>}
         {(busy || loading || message) && <p role="status" className="text-slate-400">{busy ? 'Procesando…' : loading ? 'Cargando…' : message}</p>}
         {preview && <div className="bg-surface p-3 sm:p-5 rounded-2xl border border-emerald-500/40 space-y-4">
             <div className="flex items-start justify-between gap-4"><div className="min-w-0"><h3 className="font-semibold break-all">{preview.fileName}</h3>
@@ -207,10 +213,10 @@ export default function BankImports({ householdId, userId, categories, reports, 
                 <button aria-label="Cancelar importación" disabled={busy} onClick={() => setPreview(null)} className={`${buttonClass} shrink-0`}><X size={18} /></button></div>
             <fieldset disabled={busy} className="min-w-0"><EntriesTable entries={preview.entries} categories={categories} onCategoryChange={(index, category) => setPreview({ ...preview, entries: preview.entries.map((entry, i) => i === index ? { ...entry, category } : entry) })} /></fieldset>
             {overlap > 0 && <label className="flex items-start gap-3 text-amber-300 text-sm"><input type="checkbox" className="mt-1 h-5 w-5 shrink-0 accent-emerald-500" checked={allowOverlap} disabled={busy} onChange={event => setAllowOverlap(event.target.checked)} />{overlap} movimientos coinciden con otros informes. Incluirlos de nuevo.</label>}
-            <button disabled={busy || loading || !!loadError || (overlap > 0 && !allowOverlap)} onClick={save} className="w-full sm:w-auto min-h-[44px] px-5 py-3 rounded-xl bg-emerald-500 text-white font-bold disabled:opacity-40">Importar informe</button>
+            <button disabled={busy || loading || !!loadError || nameConflict || (overlap > 0 && !allowOverlap)} onClick={save} className="w-full sm:w-auto min-h-[44px] px-5 py-3 rounded-xl bg-emerald-500 text-white font-bold disabled:opacity-40">Importar informe</button>
         </div>}
         <div className="flex justify-between gap-2 text-sm text-slate-300"><span><span className="capitalize">{monthLabel}</span> · {expenseCount(monthlyExpenses.length)}</span><strong className="whitespace-nowrap">{euro(total(monthlyExpenses))}</strong></div>
-        {!loading && !loadError && !monthlyEntries.length && <p className="text-sm text-slate-400">Sin movimientos este mes</p>}
+        {!loading && !loadError && !monthlyReports.length && <p className="text-sm text-slate-400">Sin movimientos este mes</p>}
         {monthlyReports.length > 0 && <div className="space-y-2">
             <h3 className="text-sm font-semibold text-slate-400">Ficheros importados</h3>
             {monthlyReports.map(({ report, entries }) => (

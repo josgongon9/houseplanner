@@ -1,10 +1,44 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveBankImport, removeBankImport, updateBankEntry } from './bankImportRepository';
-import { bankEntryKey, bankReportId, countOverlappingEntries } from './bankImport';
-import { runTransaction, deleteDoc } from './firebase';
-vi.mock('./firebase', () => ({ db: {}, doc: (_, ...parts) => parts.join('/'), runTransaction: vi.fn(), deleteDoc: vi.fn() }));
+import { bankEntryKey, bankReportId, bankReportNameId, countOverlappingEntries } from './bankImport';
+import { getDocsFromServer, runTransaction } from './firebase';
+vi.mock('./firebase', () => ({
+    db: {}, collection: (_, ...parts) => parts.join('/'), doc: (_, ...parts) => parts.join('/'),
+    getDocsFromServer: vi.fn(), runTransaction: vi.fn(),
+}));
 const report = { fileName: 'test.xlsx', entries: [{ title: 'Compra', date: '2026-09-19', amount: 25, category: 'other' }] };
 const target = (entry, index = 0, createdAt) => ({ index, entryKey: bankEntryKey(entry), createdAt });
+const householdPath = 'households/home1';
+const importsPath = householdPath + '/bankExpenseImports';
+
+function bankDatabase(initial = []) {
+    const docs = new Map([[householdPath, {}], ...initial]);
+    let version = 0;
+    getDocsFromServer.mockImplementation(async path => ({
+        docs: [...docs].filter(([key]) => key.startsWith(path + '/'))
+            .map(([key, data]) => ({ id: key.split('/').at(-1), data: () => data })),
+    }));
+    runTransaction.mockImplementation(async (_, action) => {
+        while (true) {
+            const readVersion = version;
+            const snapshot = new Map(docs);
+            const writes = [];
+            await action({
+                get: async ref => ({ exists: () => snapshot.has(ref), data: () => snapshot.get(ref) }),
+                set: (ref, data) => writes.push(() => docs.set(ref, data)),
+                update: (ref, patch) => writes.push(() => docs.set(ref, { ...docs.get(ref), ...patch })),
+                delete: ref => writes.push(() => docs.delete(ref)),
+            });
+            if (readVersion !== version) continue;
+            if (writes.length) {
+                writes.forEach(write => write());
+                version++;
+            }
+            return;
+        }
+    });
+    return docs;
+}
 
 describe('Atomic bank reports, isolated from manual expenses', () => {
     beforeEach(() => vi.resetAllMocks());
@@ -51,23 +85,58 @@ describe('Atomic bank reports, isolated from manual expenses', () => {
         await expect(updateBankEntry('h1', 'r1', target(report.entries[0]), { date: '2026-02-30' })).rejects.toThrow('Fecha no válida');
         expect(runTransaction).not.toHaveBeenCalled();
     });
-    it('writes one report in the household bank collection, never the expense collection', async () => {
-        const set = vi.fn();
-        runTransaction.mockImplementation(async (_, action) => action({ get: async () => ({ exists: () => false }), set }));
+    it('writes the report in the bank collection and reserves its name for this household', async () => {
+        const docs = bankDatabase();
         const id = await saveBankImport('home1', 'user1', report);
-        expect(set).toHaveBeenCalledOnce();
-        expect(set.mock.calls[0][0]).toBe(`households/home1/bankExpenseImports/${id}`);
-        expect(set.mock.calls[0][1].entries).toEqual(report.entries);
+        expect([...docs.keys()]).toEqual([householdPath, `${importsPath}/${id}`]);
+        expect(docs.get(`${importsPath}/${id}`).entries).toEqual(report.entries);
+        expect(docs.get(householdPath).bankImportNames).toEqual({ [await bankReportNameId(report.fileName)]: [id] });
     });
-    it('rejects duplicate imports transactionally', async () => {
-        const set = vi.fn();
-        runTransaction.mockImplementation(async (_, action) => action({ get: async () => ({ exists: () => true }), set }));
-        await expect(saveBankImport('home1', 'user1', report)).rejects.toThrow('ya está importado');
-        expect(set).not.toHaveBeenCalled();
+    it('still rejects the same movements under a different filename', async () => {
+        const docs = bankDatabase();
+        await saveBankImport('home1', 'user1', report);
+        await expect(saveBankImport('home1', 'user1', { ...report, fileName: 'otro.xlsx' })).rejects.toThrow('ya está importado');
+        expect(docs.size).toBe(2);
     });
-    it('deletes the complete report with one operation in its own household', async () => {
-        await removeBankImport('home1', 'report1');
-        expect(deleteDoc).toHaveBeenCalledExactlyOnceWith('households/home1/bankExpenseImports/report1');
+    it('checks filenames of reports already saved before the name index existed', async () => {
+        const docs = bankDatabase([[`${importsPath}/old`, { ...report, fileName: 'Informé.xlsx' }]]);
+        const conflicting = { fileName: ' INFORME\u0301.XLSX ', entries: [{ ...report.entries[0], amount: 50 }] };
+        await expect(saveBankImport('home1', 'user1', conflicting)).rejects.toThrow('con ese nombre');
+        expect(docs.size).toBe(2);
+    });
+    it('allows only one simultaneous import of different movements under the same filename', async () => {
+        const docs = bankDatabase();
+        const results = await Promise.allSettled([
+            saveBankImport('home1', 'user1', report),
+            saveBankImport('home1', 'user2', { ...report, entries: [{ ...report.entries[0], amount: 50 }] }),
+        ]);
+        expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+        expect(results.find(result => result.status === 'rejected').reason.message).toContain('con ese nombre');
+        expect(docs.size).toBe(2);
+    });
+    it('allows the name to be reused after deleting the complete report', async () => {
+        const docs = bankDatabase();
+        const id = await saveBankImport('home1', 'user1', report);
+        await removeBankImport('home1', id);
+        expect(docs.has(`${importsPath}/${id}`)).toBe(false);
+        expect(docs.get(householdPath).bankImportNames).toEqual({});
+        const replacement = await saveBankImport('home1', 'user1', { ...report, entries: [{ ...report.entries[0], amount: 50 }] });
+        expect(replacement).not.toBe(id);
+        expect(getDocsFromServer).toHaveBeenCalledOnce();
+    });
+    it('keeps a legacy name reserved while another report with that name remains', async () => {
+        const docs = bankDatabase([
+            [`${importsPath}/old1`, report],
+            [`${importsPath}/old2`, { ...report, entries: [{ ...report.entries[0], amount: 35 }] }],
+        ]);
+        const different = { ...report, entries: [{ ...report.entries[0], amount: 50 }] };
+        await saveBankImport('home1', 'user1', { ...different, fileName: 'otro.xlsx' });
+        await removeBankImport('home1', 'old1');
+        expect(docs.get(householdPath).bankImportNames[await bankReportNameId(report.fileName)]).toEqual(['old2']);
+        await expect(saveBankImport('home1', 'user1', {
+            ...different, entries: [{ ...report.entries[0], amount: 60 }],
+        })).rejects.toThrow('con ese nombre');
+        expect(getDocsFromServer).toHaveBeenCalledOnce();
     });
     it('does not report success when writes fail and rejects oversized imports before writing', async () => {
         runTransaction.mockRejectedValue(new Error('offline'));

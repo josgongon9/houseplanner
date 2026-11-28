@@ -58,11 +58,14 @@ export function parseBankRows(rows, categories) {
 }
 
 export const bankEntryKey = entry => JSON.stringify([entry.originalDate ?? entry.date, entry.title, Math.round(entry.amount * 100)]);
-export async function bankReportId(entries) {
-    const text = JSON.stringify(entries.map(bankEntryKey).sort());
+async function bankHash(text) {
     const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
     return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
+export const bankReportId = entries => bankHash(JSON.stringify(entries.map(bankEntryKey).sort()));
+export const normalizeBankFileName = fileName => fileName.normalize('NFC').trim().toLowerCase();
+export const bankReportNameId = fileName => bankHash(normalizeBankFileName(fileName));
+export const duplicateBankFileNameMessage = 'Ya hay un informe importado con ese nombre.';
 
 export function countOverlappingEntries(entries, imports) {
     const counts = new Map();

@@ -1,28 +1,65 @@
-import { db, doc, runTransaction, deleteDoc } from './firebase';
-import { bankDate, bankEntryKey, bankReportId } from './bankImport';
+import { collection, db, doc, getDocsFromServer, runTransaction } from './firebase';
+import { bankDate, bankEntryKey, bankReportId, bankReportNameId, duplicateBankFileNameMessage } from './bankImport';
 
 export const bankImportsPath = householdId => ['households', householdId, 'bankExpenseImports'];
+
+async function loadBankImportNames(path) {
+    const snapshot = await getDocsFromServer(collection(db, ...path));
+    const entries = await Promise.all(snapshot.docs.map(async report => [await bankReportNameId(report.data().fileName), report.id]));
+    const names = {};
+    for (const [name, id] of entries) (names[name] ??= []).push(id);
+    return names;
+}
 
 export async function saveBankImport(householdId, userId, report) {
     if (!householdId || !userId) throw new Error('Selecciona un hogar e inicia sesión.');
     if (!report.entries.length) throw new Error('No hay gastos para importar.');
-    // One document makes both import and removal atomic, including after connection failures.
     const payload = { fileName: report.fileName, entries: report.entries, createdBy: userId, createdAt: new Date().toISOString() };
     if (new TextEncoder().encode(JSON.stringify(payload)).length > 700000 || report.entries.length > 3000) {
         throw new Error('El informe es demasiado grande. Exporta un periodo más corto (máximo 3000 gastos).');
     }
-    const id = await bankReportId(report.entries);
-    const ref = doc(db, ...bankImportsPath(householdId), id);
+    const [id, name] = await Promise.all([bankReportId(report.entries), bankReportNameId(report.fileName)]);
+    const path = bankImportsPath(householdId);
+    const ref = doc(db, ...path, id);
+    const householdRef = doc(db, 'households', householdId);
     await runTransaction(db, async transaction => {
-        if ((await transaction.get(ref)).exists()) throw new Error('Este informe ya está importado.');
+        const [storedReport, household] = await Promise.all([transaction.get(ref), transaction.get(householdRef)]);
+        if (storedReport.exists()) throw new Error('Este informe ya está importado.');
+        if (!household.exists()) throw new Error('No se encuentra el hogar.');
+
+        // First import after the upgrade indexes reports already saved for this household.
+        const names = household.data().bankImportNames ?? await loadBankImportNames(path);
+        const matches = await Promise.all((names[name] ?? []).map(reportId => transaction.get(doc(db, ...path, reportId))));
+        if (matches.some(match => match.exists())) throw new Error(duplicateBankFileNameMessage);
+
         transaction.set(ref, payload);
+        transaction.update(householdRef, { bankImportNames: { ...names, [name]: [id] } });
     });
     return id;
 }
 
 export async function removeBankImport(householdId, importId) {
     if (!householdId || !importId) throw new Error('No se encuentra la importación.');
-    await deleteDoc(doc(db, ...bankImportsPath(householdId), importId));
+    const ref = doc(db, ...bankImportsPath(householdId), importId);
+    const householdRef = doc(db, 'households', householdId);
+    await runTransaction(db, async transaction => {
+        const [report, household] = await Promise.all([transaction.get(ref), transaction.get(householdRef)]);
+        if (!report.exists()) return;
+
+        const names = household.data()?.bankImportNames;
+        if (names) {
+            const name = await bankReportNameId(report.data().fileName);
+            const ids = names[name];
+            if (ids?.includes(importId)) {
+                const updated = { ...names };
+                const remaining = ids.filter(id => id !== importId);
+                if (remaining.length) updated[name] = remaining;
+                else delete updated[name];
+                transaction.update(householdRef, { bankImportNames: updated });
+            }
+        }
+        transaction.delete(ref);
+    });
 }
 
 export async function updateBankEntry(householdId, importId, { index, entryKey, createdAt }, { category, date }) {

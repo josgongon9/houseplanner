@@ -650,6 +650,7 @@ export default function Expenses() {
                 <div className="flex items-center justify-between bg-surface p-2 rounded-xl border border-slate-700">
                     <button
                         onClick={() => setCurrentMonth(viewMode === 'year' ? subYears(currentMonth, 1) : subMonths(currentMonth, 1))}
+                        aria-label={viewMode === 'year' ? 'Año anterior' : 'Mes anterior'}
                         className="p-2 hover:bg-slate-700 rounded-lg text-slate-400 hover:text-white"
                     >
                         <ChevronLeft size={20} />
@@ -686,6 +687,7 @@ export default function Expenses() {
                     </div>
                     <button
                         onClick={() => setCurrentMonth(viewMode === 'year' ? addYears(currentMonth, 1) : addMonths(currentMonth, 1))}
+                        aria-label={viewMode === 'year' ? 'Año siguiente' : 'Mes siguiente'}
                         className="p-2 hover:bg-slate-700 rounded-lg text-slate-400 hover:text-white"
                     >
                         <ChevronRight size={20} />

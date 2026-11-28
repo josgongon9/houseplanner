@@ -104,6 +104,7 @@ export const StoreProvider = ({ children }) => {
                 // Casa subscribes independently; its writes must not restart meal/expense effects.
                 const householdData = { id: doc.id, ...doc.data() };
                 delete householdData.houseModule;
+                delete householdData.bankImportNames;
                 setHousehold(previous => JSON.stringify(previous) === JSON.stringify(householdData) ? previous : householdData);
             } else {
                 setHousehold(null); // Should handle "removed from home" scenario here

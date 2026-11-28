@@ -240,6 +240,10 @@ describe('Expenses Financial Core', () => {
         const view = render(<Expenses />);
         expect(screen.getByText('Total: 316,00 €')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Cuenta común (0)' }));
+        expect(screen.queryByRole('heading', { name: 'Ficheros importados' })).not.toBeInTheDocument();
+        expect(screen.getByText('Sin movimientos este mes')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Mes anterior' }));
         const october = screen.getByRole('button', { name: /^octubre 2026 · 899,69\s€$/ });
         fireEvent.click(october);
         expect(october).toHaveAttribute('aria-current', 'date');
@@ -274,11 +278,16 @@ describe('Expenses Financial Core', () => {
         view.rerender(<Expenses />);
         expect(screen.getByText('Total: 0,00 €')).toBeInTheDocument();
         expect(screen.queryByText('Banco septiembre')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: reports[0].fileName })).not.toBeInTheDocument();
+
+        const nextMonth = screen.getByRole('button', { name: 'Mes siguiente' });
+        fireEvent.click(nextMonth);
+        fireEvent.click(nextMonth);
         fireEvent.click(screen.getByRole('button', { name: /^noviembre 2026 · 47,79\s€$/ }));
         expect(screen.getByText('Total: 363,79 €')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Editar fecha de Banco septiembre' })).toHaveTextContent('02/11/2026');
 
-        fireEvent.click(october);
+        fireEvent.click(screen.getByRole('button', { name: /^octubre 2026 · 899,69\s€$/ }));
         fireEvent.click(screen.getByRole('button', { name: 'Listado (1)' }));
         expect(screen.getByText('Manual')).toBeInTheDocument();
         expect(screen.queryByText('Banco octubre')).not.toBeInTheDocument();

@@ -10,9 +10,13 @@ El XLSX se procesa en el navegador; no se almacena el fichero original. Los movi
 
 Un informe con los mismos movimientos no se puede importar dos veces, aunque cambie de nombre, orden o categorías. Los cargos repetidos dentro del mismo informe se conservan. Si otro informe contiene movimientos con la misma fecha, concepto e importe, se exige aceptar explícitamente su inclusión de nuevo. No se deduplican cargos manuales. El borrado elimina el informe completo, incluidos todos sus meses, y permite volver a importarlo.
 
+Cada nombre de fichero se admite una sola vez por hogar, incluso si los movimientos son distintos. La comparación ignora mayúsculas y espacios al principio y al final. El alta y el borrado actualizan en la misma transacción el índice de nombres del hogar. El índice incorpora los informes anteriores al guardar el primer informe tras la actualización.
+
 ## Acceso en Firebase
 
 No hay reglas de Firestore ni configuración de despliegue de Firebase versionadas en este proyecto. Antes de usar la funcionalidad en producción, integrar el siguiente bloque dentro del `match /databases/{database}/documents` de las reglas existentes. No sustituir las reglas actuales ni desplegar un archivo que contenga solamente este bloque. Las reglas del documento padre no autorizan automáticamente sus subcolecciones.
+
+El alta de informes también requiere que un miembro del hogar pueda actualizar el campo `bankImportNames` de su documento `households/{householdId}`. El mismo permiso se usa al borrar un informe cuyo nombre figure en el índice.
 
 ```text
 match /households/{householdId}/bankExpenseImports/{importId} {
