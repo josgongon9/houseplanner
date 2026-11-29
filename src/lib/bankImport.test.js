@@ -3,7 +3,7 @@ import { bankCategory, bankAmount, bankDate, parseBankRows, bankReportId, countO
 
 const categories = [{ id: 'groceries', name: 'Supermercados' }, { id: 'dining', name: 'Restaurantes' }, { id: 'leisure', name: 'OCIO' }, { id: 'home', name: 'Hogar' }, { id: 'other', name: 'Otro' }, { id: 'settlement', name: 'Liquidación' }];
 const header = [null, 'Fecha', 'Producto', 'Entidad', 'Categoría', 'Subcategoría', 'Importe', 'Concepto', 'Observaciones'];
-const row = (amount, category = 'Compras', subcategory = 'Alimentación') => [null, '19/09/2026', 'Cuenta', 'BBVA', category, subcategory, amount, 'Compra de prueba', ''];
+const row = (amount, category = 'Compras', subcategory = 'Alimentación', title = 'Compra de prueba') => [null, '19/09/2026', 'Cuenta', 'BBVA', category, subcategory, amount, title, ''];
 
 describe('BBVA detailed movement import', () => {
     it('ignores summaries and all income while preserving every negative movement', () => {
@@ -22,6 +22,17 @@ describe('BBVA detailed movement import', () => {
         expect(bankCategory('Desconocida', 'Desconocida', categories)).toBe('other');
         expect(bankCategory('Liquidación', '', categories)).toBe('other');
         expect(bankCategory('Ocio', 'Bares y restaurantes', [{ id: 'custom', name: 'Restaurantes' }])).toBe('custom');
+    });
+    it('classifies BBVA Bizum payments and ATM withdrawals using the household categories', () => {
+        const householdCategories = [...categories, { id: 'custom_bizum', name: 'Bizum' }, { id: 'custom_cash', name: 'Dinero efectivo' }];
+        const { entries } = parseBankRows([header,
+            row('-25,00', 'Ocio', '', 'BIZUM ENVIADO A ANA'),
+            row('-50,00', 'Compras', 'Alimentación', 'Ret. efectivo a débito con tarj. en cajero. aut.'),
+            row('-15,00', 'Ocio', 'Bizum enviado'),
+            row('-10,00', 'Ocio', '', 'Bizumero Café'),
+        ], householdCategories);
+
+        expect(entries.map(entry => entry.category)).toEqual(['custom_bizum', 'custom_cash', 'custom_bizum', 'leisure']);
     });
     it('accepts typed Excel amounts and dates, rejects invalid dates and ambiguous amounts', () => {
         expect(bankAmount(-23.42)).toBe(-23.42);
@@ -43,13 +54,17 @@ describe('BBVA detailed movement import', () => {
         expect(await bankReportId(entries)).not.toBe(await bankReportId(entries.slice(1)));
         expect(countOverlappingEntries(entries, [{ entries: entries.slice(1) }])).toBe(2);
     });
-    it('includes movements whose category was deleted under Otro in expense totals', () => {
+    it('uses the existing Otros for unknown and legacy fallback categories', () => {
+        const householdCategories = [...categories, { id: 'custom_otros', name: 'Otros' }];
         const report = { id: 'r1', entries: [
             { category: 'deleted', amount: 25, date: '2026-09-19' },
+            { category: 'other', amount: 15, date: '2026-09-19' },
             { category: 'cm_reimbursement', amount: 30, date: '2026-09-19' },
         ] };
-        expect(flattenBankImports([report], categories)).toEqual([
-            expect.objectContaining({ category: 'other', amount: 25 }),
+        expect(bankCategory('Desconocida', '', householdCategories)).toBe('custom_otros');
+        expect(flattenBankImports([report], householdCategories)).toEqual([
+            expect.objectContaining({ category: 'custom_otros', amount: 25 }),
+            expect.objectContaining({ category: 'custom_otros', amount: 15 }),
         ]);
     });
 });

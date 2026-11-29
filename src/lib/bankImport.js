@@ -1,12 +1,67 @@
+import { OTHER_EXPENSE_CATEGORY } from './expenseCategories';
+
 export const normalizeBankText = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
 
-export function bankCategory(category, subcategory, categories) {
+const defaultOtherCategory = { ...OTHER_EXPENSE_CATEGORY, name: 'Otros' };
+const automaticBankRules = [
+    {
+        category: { id: 'bbva_cash', name: 'Dinero efectivo', icon: '💶', color: '#0D9488' },
+        pattern: /^ret(?:irada)?\.? (?:de )?efectivo a debito con tarj(?:eta)?\.? en cajero\.? aut(?:omatico)?\b/,
+    },
+    {
+        category: { id: 'bbva_bizum', name: 'Bizum', icon: '📱', color: '#0891B2' },
+        pattern: /\bbizum\b/,
+    },
+];
+
+const findBankCategoryByName = (categories, name) => categories.find(item => item.id !== 'settlement' && normalizeBankText(item.name) === name);
+const isSingularOther = item => normalizeBankText(item.name) === 'otro';
+const bankOtherCategory = categories => findBankCategoryByName(categories, 'otros')
+    ?? categories.find(item => item.id === defaultOtherCategory.id)
+    ?? findBankCategoryByName(categories, 'otro')
+    ?? defaultOtherCategory;
+const findAutomaticCategory = (categories, category) => findBankCategoryByName(categories, normalizeBankText(category.name))
+    ?? categories.find(item => item.id === category.id);
+
+export function bankCategoryOptions(categories, includeAutomatic) {
+    const other = bankOtherCategory(categories);
+    const options = categories.filter(item => item.id !== 'settlement' && (item.id === other.id || !isSingularOther(item)))
+        .map(item => item.id === other.id && isSingularOther(item) ? { ...item, name: defaultOtherCategory.name } : item);
+    if (!options.some(item => item.id === other.id)) options.push(other);
+    if (includeAutomatic) {
+        for (const { category } of automaticBankRules) {
+            if (!findAutomaticCategory(categories, category)) options.push(category);
+        }
+    }
+    return options;
+}
+
+export function prepareBankImportCategories(entries, categories) {
+    const addedCategories = automaticBankRules.map(rule => rule.category)
+        .filter(category => entries.some(entry => entry.category === category.id) && !findAutomaticCategory(categories, category));
+    const updatedCategories = [...categories, ...addedCategories];
+    return {
+        addedCategories,
+        entries: entries.map(entry => {
+            const category = bankEntryCategory(entry.category, updatedCategories);
+            return category === entry.category ? entry : { ...entry, category };
+        }),
+    };
+}
+
+export function bankCategory(category, subcategory, categories, title) {
     const usable = categories.filter(item => item.id !== 'settlement');
     const find = names => usable.find(item => names.includes(normalizeBankText(item.name)) || names.includes(item.id));
+    const parent = normalizeBankText(category);
     const sub = normalizeBankText(subcategory);
+    const descriptions = [normalizeBankText(title), sub, parent];
+    const automatic = automaticBankRules.find(({ pattern }) => descriptions.some(description => pattern.test(description)));
+    if (automatic) return (findAutomaticCategory(usable, automatic.category) ?? automatic.category).id;
+
     const special = sub === 'bares y restaurantes' ? find(['dining', 'restaurante', 'restaurantes'])
         : sub === 'alimentacion' ? find(['groceries', 'supermercado', 'supermercados', 'supermecados']) : null;
-    return (special || find([normalizeBankText(category)]) || find([sub]) || find(['other', 'otro', 'otros']))?.id || 'other';
+    const match = special || find([parent]) || find([sub]);
+    return bankEntryCategory(match?.id, categories);
 }
 
 export function bankAmount(value) {
@@ -50,7 +105,7 @@ export function parseBankRows(rows, categories) {
             const bankCategoryName = String(row[index.categoria] ?? '').trim();
             const bankSubcategory = String(row[index.subcategoria] ?? '').trim();
             entries.push({ title, amount: Math.round(-amount * 100) / 100, date: bankDate(row[index.fecha]),
-                category: bankCategory(bankCategoryName, bankSubcategory, categories), bankCategory: bankCategoryName, bankSubcategory });
+                category: bankCategory(bankCategoryName, bankSubcategory, categories, title), bankCategory: bankCategoryName, bankSubcategory });
         } catch (error) { throw new Error(`Fila ${header + offset + 2}: ${error.message}.`); }
     });
     if (!entries.length) throw new Error('El fichero no contiene salidas de dinero.');
@@ -84,7 +139,11 @@ export function countOverlappingEntries(entries, imports) {
 export const isBankExpense = entry => entry.category !== 'cm_reimbursement';
 
 export function bankEntryCategory(category, categories) {
-    return category === 'cm_reimbursement' || categories.some(item => item.id === category && item.id !== 'settlement') ? category : 'other';
+    if (category === 'cm_reimbursement') return category;
+    const current = categories.find(item => item.id === category && item.id !== 'settlement');
+    if (current && !isSingularOther(current)) return current.id;
+    const automatic = automaticBankRules.find(rule => rule.category.id === category);
+    return (automatic && findAutomaticCategory(categories, automatic.category))?.id ?? bankOtherCategory(categories).id;
 }
 
 export function flattenBankImports(imports, categories) {

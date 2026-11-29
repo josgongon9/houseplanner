@@ -18,7 +18,7 @@ describe('Bank report review and removal', () => {
             { id: 'report2', fileName: 'latest.xlsx', entries: [{ ...entry, title: 'Pan' }] },
             { id: 'report1', fileName: 'previous.xlsx', entries: [
                 { ...entry, title: 'Compra de agosto', date: '2026-08-10' },
-                { ...entry, title: 'Compra anterior', date: '2026-09-10' },
+                { ...entry, title: 'Compra anterior', date: '2026-09-10', amount: 2 },
                 entry
             ] }
         ];
@@ -28,7 +28,7 @@ describe('Bank report review and removal', () => {
         expect(latest).toHaveAttribute('aria-expanded', 'false');
         expect(previous).toHaveAttribute('aria-expanded', 'false');
         expect(screen.queryByRole('table')).not.toBeInTheDocument();
-        expect(screen.getByText('24,00 €', { selector: 'strong' })).toBeInTheDocument();
+        expect(screen.getByText('18,00 €', { selector: 'strong' })).toBeInTheDocument();
 
         fireEvent.click(latest);
         expect(screen.getByText('Pan')).toBeInTheDocument();
@@ -39,6 +39,8 @@ describe('Bank report review and removal', () => {
         expect(screen.queryByText('Compra de agosto')).not.toBeInTheDocument();
 
         const movements = within(screen.getByRole('group', { name: 'Movimientos de previous.xlsx' }));
+        fireEvent.click(movements.getByRole('button', { name: 'Importe' }));
+        expect(movements.getAllByRole('row')[1]).toHaveTextContent('Compra anterior');
         fireEvent.change(movements.getByLabelText('Categoría del movimiento 1'), { target: { value: 'cm_reimbursement' } });
         await waitFor(() => expect(updateBankEntry).toHaveBeenCalledWith('h1', 'report1', {
             index: 2, entryKey: bankEntryKey(entry), createdAt: undefined,
@@ -58,11 +60,54 @@ describe('Bank report review and removal', () => {
         saveBankImport.mockResolvedValue('id');
         removeBankImport.mockResolvedValue(undefined);
     });
-    it('shows Otro when an imported movement uses a deleted category', () => {
+    it('only offers the household Otros when an imported movement uses a deleted category', () => {
         const reports = [{ id: 'report1', fileName: 'previous.xlsx', entries: [{ ...entry, category: 'deleted' }] }];
-        render(<BankImports {...props} reports={reports} categories={[...categories].reverse()} />);
+        render(<BankImports {...props} reports={reports} categories={[...categories, { id: 'custom_otros', name: 'Otros' }]} />);
         fireEvent.click(screen.getByRole('button', { name: 'previous.xlsx' }));
-        expect(screen.getByLabelText('Categoría del movimiento 1')).toHaveDisplayValue('Otro');
+        const select = screen.getByLabelText('Categoría del movimiento 1');
+        expect(select).toHaveValue('custom_otros');
+        expect(within(select).queryByRole('option', { name: 'Otro' })).not.toBeInTheDocument();
+        expect(within(select).getByRole('option', { name: 'Otros' })).toBeInTheDocument();
+    });
+    it('sorts the preview by displayed category and numeric amount and saves edits to the right row', async () => {
+        readSheet.mockResolvedValue([
+            ['Fecha', 'Categoría', 'Subcategoría', 'Importe', 'Concepto'],
+            ['19/09/2026', 'Transferencias', '', '-100,00', 'Bizum enviado'],
+            ['19/09/2026', 'Cajeros', '', '-20,00', 'Ret. efectivo a debito con tarj. en cajero. aut.'],
+            ['19/09/2026', 'Ocio', 'Bares y restaurantes', '-8,00', 'Café'],
+        ]);
+        render(<BankImports {...props} />);
+        upload();
+        const table = within(await screen.findByRole('table'));
+        const categoryHeader = table.getByRole('columnheader', { name: 'Categoría' });
+        const amountHeader = table.getByRole('columnheader', { name: 'Importe' });
+        const concepts = () => table.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[1].textContent);
+        const withdrawal = 'Ret. efectivo a debito con tarj. en cajero. aut.';
+        expect(table.getByLabelText('Categoría del movimiento 1')).toHaveDisplayValue('Bizum');
+        expect(table.getByLabelText('Categoría del movimiento 2')).toHaveDisplayValue('Dinero efectivo');
+
+        fireEvent.click(within(categoryHeader).getByRole('button'));
+        expect(categoryHeader).toHaveAttribute('aria-sort', 'ascending');
+        expect(concepts()).toEqual(['Bizum enviado', withdrawal, 'Café']);
+        fireEvent.click(within(categoryHeader).getByRole('button'));
+        expect(categoryHeader).toHaveAttribute('aria-sort', 'descending');
+        expect(concepts()).toEqual(['Café', withdrawal, 'Bizum enviado']);
+
+        fireEvent.click(within(amountHeader).getByRole('button'));
+        expect(amountHeader).toHaveAttribute('aria-sort', 'ascending');
+        expect(categoryHeader).not.toHaveAttribute('aria-sort');
+        expect(concepts()).toEqual(['Café', withdrawal, 'Bizum enviado']);
+        fireEvent.click(within(amountHeader).getByRole('button'));
+        expect(amountHeader).toHaveAttribute('aria-sort', 'descending');
+        expect(concepts()).toEqual(['Bizum enviado', withdrawal, 'Café']);
+
+        fireEvent.click(within(amountHeader).getByRole('button'));
+        fireEvent.change(within(table.getAllByRole('row')[1]).getByRole('combobox'), { target: { value: 'other' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Importar informe' }));
+        await screen.findByText('Informe importado');
+        expect(saveBankImport.mock.calls[0][2].entries.map(({ title, category }) => [title, category])).toEqual([
+            ['Bizum enviado', 'bbva_bizum'], [withdrawal, 'bbva_cash'], ['Café', 'other'],
+        ]);
     });
     it('discards an open date editor when the report is replaced', () => {
         const report = { id: 'report1', fileName: 'previous.xlsx', entries: [entry], createdAt: '2026-09-20T12:00:00Z' };

@@ -1,5 +1,6 @@
 import { collection, db, doc, getDocsFromServer, runTransaction } from './firebase';
-import { bankDate, bankEntryKey, bankReportId, bankReportNameId, duplicateBankFileNameMessage } from './bankImport';
+import { bankDate, bankEntryKey, bankReportId, bankReportNameId, duplicateBankFileNameMessage, prepareBankImportCategories } from './bankImport';
+import { expenseCategories } from './expenseCategories';
 
 export const bankImportsPath = householdId => ['households', householdId, 'bankExpenseImports'];
 
@@ -11,13 +12,17 @@ async function loadBankImportNames(path) {
     return names;
 }
 
+function validateReportSize(payload) {
+    if (payload.entries.length > 3000 || new TextEncoder().encode(JSON.stringify(payload)).length > 700000) {
+        throw new Error('El informe es demasiado grande. Exporta un periodo más corto (máximo 3000 gastos).');
+    }
+}
+
 export async function saveBankImport(householdId, userId, report) {
     if (!householdId || !userId) throw new Error('Selecciona un hogar e inicia sesión.');
     if (!report.entries.length) throw new Error('No hay gastos para importar.');
     const payload = { fileName: report.fileName, entries: report.entries, createdBy: userId, createdAt: new Date().toISOString() };
-    if (new TextEncoder().encode(JSON.stringify(payload)).length > 700000 || report.entries.length > 3000) {
-        throw new Error('El informe es demasiado grande. Exporta un periodo más corto (máximo 3000 gastos).');
-    }
+    validateReportSize(payload);
     const [id, name] = await Promise.all([bankReportId(report.entries), bankReportNameId(report.fileName)]);
     const path = bankImportsPath(householdId);
     const ref = doc(db, ...path, id);
@@ -28,12 +33,21 @@ export async function saveBankImport(householdId, userId, report) {
         if (!household.exists()) throw new Error('No se encuentra el hogar.');
 
         // First import after the upgrade indexes reports already saved for this household.
-        const names = household.data().bankImportNames ?? await loadBankImportNames(path);
+        const householdData = household.data();
+        const names = householdData.bankImportNames ?? await loadBankImportNames(path);
         const matches = await Promise.all((names[name] ?? []).map(reportId => transaction.get(doc(db, ...path, reportId))));
         if (matches.some(match => match.exists())) throw new Error(duplicateBankFileNameMessage);
 
-        transaction.set(ref, payload);
-        transaction.update(householdRef, { bankImportNames: { ...names, [name]: [id] } });
+        const categories = expenseCategories(householdData);
+        const { entries, addedCategories } = prepareBankImportCategories(payload.entries, categories);
+        const storedPayload = { ...payload, entries };
+        if (entries.some((entry, index) => entry !== payload.entries[index])) validateReportSize(storedPayload);
+
+        transaction.set(ref, storedPayload);
+        transaction.update(householdRef, {
+            bankImportNames: { ...names, [name]: [id] },
+            ...(addedCategories.length ? { expenseCategories: [...categories, ...addedCategories] } : {}),
+        });
     });
     return id;
 }

@@ -4,7 +4,9 @@ Disponible en Gastos → Cuenta común en pantallas de al menos 1024 px. Los mov
 
 Se lee la tabla detallada identificada por Fecha, Categoría, Subcategoría, Importe y Concepto; nunca el resumen. Se importan todos los importes negativos (incluidas autotransferencias, Bizum y retiradas), como importes positivos en la app. Los ingresos, abonos y ceros se excluyen. Las fechas se conservan para imputar cada movimiento a su mes.
 
-Categorías: Bares y restaurantes → Restaurante(s); Alimentación → Supermercado(s). Después se busca la categoría, luego subcategoría, entre las categorías actuales del hogar, ignorando tildes y mayúsculas; finalmente Otro. No se crean categorías. La categoría puede corregirse en la revisión previa y en el informe guardado. Al editar la fecha de un movimiento guardado, el gasto se imputa al nuevo mes y la fecha original se conserva para detectar coincidencias con otros informes.
+Los Bizum se asignan a «Bizum» y las retiradas «Ret. efectivo a debito con tarj. en cajero. aut.» a «Dinero efectivo». Si falta alguna de estas categorías, se crea al guardar un informe que la usa. Para los demás movimientos, Bares y restaurantes se asigna a Restaurante(s) y Alimentación a Supermercado(s). Después se busca la categoría y la subcategoría entre las categorías del hogar, ignorando tildes y mayúsculas. Si no hay coincidencia, se usa «Otros».
+
+Las flechas de «Categoría» e «Importe» ordenan la revisión previa y la tabla del informe guardado. Cada pulsación en la misma columna alterna el orden ascendente y descendente. La categoría puede corregirse en ambas tablas. Al editar la fecha de un movimiento guardado, el gasto se imputa al nuevo mes y la fecha original se conserva para detectar coincidencias con otros informes.
 
 El XLSX se procesa en el navegador; no se almacena el fichero original. Los movimientos se guardan en `households/{householdId}/bankExpenseImports/{sha256}`. Cada documento contiene el nombre del fichero, fecha y autor de importación y una lista de movimientos. No contiene pagador, beneficiarios ni división. Cada alta y borrado es atómico. Máximo: 10 MB de XLSX, 3000 movimientos y 700 KB de datos por informe; para informes mayores se solicita reducir el periodo.
 
@@ -16,7 +18,7 @@ Cada nombre de fichero se admite una sola vez por hogar, incluso si los movimien
 
 No hay reglas de Firestore ni configuración de despliegue de Firebase versionadas en este proyecto. Antes de usar la funcionalidad en producción, integrar el siguiente bloque dentro del `match /databases/{database}/documents` de las reglas existentes. No sustituir las reglas actuales ni desplegar un archivo que contenga solamente este bloque. Las reglas del documento padre no autorizan automáticamente sus subcolecciones.
 
-El alta de informes también requiere que un miembro del hogar pueda actualizar el campo `bankImportNames` de su documento `households/{householdId}`. El mismo permiso se usa al borrar un informe cuyo nombre figure en el índice.
+El alta de informes también requiere que un miembro del hogar pueda actualizar el campo `bankImportNames` de su documento `households/{householdId}`. El mismo permiso se usa al borrar un informe cuyo nombre figure en el índice. Si el alta crea una categoría de gastos, actualiza también `expenseCategories` en la misma transacción.
 
 ```text
 match /households/{householdId}/bankExpenseImports/{importId} {

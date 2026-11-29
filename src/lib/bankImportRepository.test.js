@@ -92,6 +92,27 @@ describe('Atomic bank reports, isolated from manual expenses', () => {
         expect(docs.get(`${importsPath}/${id}`).entries).toEqual(report.entries);
         expect(docs.get(householdPath).bankImportNames).toEqual({ [await bankReportNameId(report.fileName)]: [id] });
     });
+    it('creates missing BBVA categories once and reuses categories added since opening the preview', async () => {
+        const categories = [{ id: 'custom_otros', name: 'Otros' }, { id: 'custom_bizum', name: 'Bizum' }];
+        const docs = bankDatabase([[householdPath, { expenseCategories: categories }]]);
+        const entries = [
+            { ...report.entries[0], title: 'Bizum enviado', category: 'bbva_bizum' },
+            { ...report.entries[0], title: 'Ret. efectivo a debito con tarj. en cajero. aut.', category: 'bbva_cash' },
+            report.entries[0],
+        ];
+
+        const ids = await Promise.all([
+            saveBankImport('home1', 'user1', { ...report, entries }),
+            saveBankImport('home1', 'user2', { fileName: 'second.xlsx', entries: entries.map(entry => ({ ...entry, amount: 50 })) }),
+        ]);
+
+        expect(docs.get(householdPath).expenseCategories).toEqual([
+            ...categories, expect.objectContaining({ id: 'bbva_cash', name: 'Dinero efectivo' }),
+        ]);
+        for (const id of ids) {
+            expect(docs.get(`${importsPath}/${id}`).entries.map(entry => entry.category)).toEqual(['custom_bizum', 'bbva_cash', 'custom_otros']);
+        }
+    });
     it('still rejects the same movements under a different filename', async () => {
         const docs = bankDatabase();
         await saveBankImport('home1', 'user1', report);
