@@ -25,6 +25,63 @@ describe('Expenses Financial Core', () => {
         { id: 'u3', displayName: 'Lucas' }
     ];
 
+    it('shows totals and lets readers highlight a monthly category without loading annual charts', () => {
+        const shared = { date: new Date().toISOString(), payerId: 'u1', splitAmong: ['u1', 'u2'] };
+        StoreContext.useStore.mockReturnValue({
+            expenses: [
+                { ...shared, id: 'a', title: 'Pan', category: 'groceries', amount: 25 },
+                { ...shared, id: 'b', title: 'Bus', category: 'transport', amount: 75 },
+            ], recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: {},
+        });
+        render(<Expenses />);
+        fireEvent.click(screen.getByRole('button', { name: 'Gráficos' }));
+        const chart = within(screen.getByRole('region', { name: 'Gasto por categorías' }));
+        const grocery = chart.getByRole('button', { name: /Supermercado.*25,00.*25\s%/ });
+        expect(chart.getByText('100,00 €')).toBeInTheDocument();
+        fireEvent.click(grocery);
+        expect(grocery).toHaveAttribute('aria-pressed', 'true');
+        expect(chart.getAllByText('25,00 €')).toHaveLength(2);
+        fireEvent.click(grocery);
+        expect(grocery).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('keeps statistics controls outside the scrolling content and returns focus on close', () => {
+        StoreContext.useStore.mockReturnValue({
+            expenses: [], recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: {},
+        });
+        render(<Expenses />);
+        fireEvent.click(screen.getByRole('button', { name: 'Estadísticas de la Casa' }));
+        const trigger = screen.getByRole('button', { name: 'Configurar Categorías' });
+        trigger.focus();
+        fireEvent.click(trigger);
+        const dialog = within(screen.getByRole('dialog', { name: 'Configurar Estadísticas' }));
+        const body = dialog.getByRole('group', { name: 'Configurar Estadísticas' });
+        expect(body).toHaveAttribute('tabindex', '0');
+        expect(body).toContainElement(dialog.getByText('Año Natural'));
+        const confirm = dialog.getByRole('button', { name: 'Confirmar Cambios' });
+        expect(body).not.toContainElement(confirm);
+        expect(body).not.toContainElement(dialog.getByRole('button', { name: 'Cerrar estadísticas' }));
+        confirm.focus();
+        fireEvent.click(confirm);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(trigger).toHaveFocus();
+    });
+
+    it('can change the statistics year and handles empty or inverted periods without plotting fake values', () => {
+        const store = { expenses: [], recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: {} };
+        StoreContext.useStore.mockReturnValue(store);
+        const { rerender } = render(<Expenses />);
+        fireEvent.click(screen.getByRole('button', { name: 'Estadísticas de la Casa' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Año anterior' }));
+        expect(screen.getByRole('group', { name: 'Año de las estadísticas' })).toHaveTextContent(String(new Date().getFullYear() - 1));
+        expect(screen.getByText('Sin gastos en este periodo.')).toBeInTheDocument();
+        StoreContext.useStore.mockReturnValue({ ...store, household: { houseStatsPeriod: { mode: 'custom', start: '2026-03', end: '2026-02' } } });
+        rerender(<Expenses />);
+        expect(screen.getByRole('alert')).toHaveTextContent('Revisa las fechas del periodo.');
+        fireEvent.click(screen.getByRole('button', { name: 'Volver' }));
+        expect(screen.getByRole('button', { name: 'Listado (0)' })).toBeInTheDocument();
+    });
+
     it.each([0, 4999, 5000])('shows pending CM warning until fully reimbursed (%i cents)', reimbursed => {
         StoreContext.useStore.mockReturnValue({
             expenses: [{ id: 'cm1', title: 'Compra CM', amount: 50, payerId: 'u1', chargeTo: 'common',
@@ -240,8 +297,8 @@ describe('Expenses Financial Core', () => {
         const view = render(<Expenses />);
         expect(screen.getByText('Total: 316,00 €')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Cuenta común (0)' }));
+        expect(await screen.findByText('Sin movimientos este mes')).toBeInTheDocument();
         expect(screen.queryByRole('heading', { name: 'Ficheros importados' })).not.toBeInTheDocument();
-        expect(screen.getByText('Sin movimientos este mes')).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole('button', { name: 'Mes anterior' }));
         const october = screen.getByRole('button', { name: /^octubre 2026 · 899,69\s€$/ });
@@ -537,8 +594,8 @@ describe('Expenses Financial Core', () => {
         });
         render(<Expenses />);
         expect(screen.getByText('Total: 0,01 €')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Jose\s*0\.01€/i })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Maria\s*0\.00€/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Jose\s*0,01\s€/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Maria\s*0,00\s€/i })).toBeInTheDocument();
         fireEvent.click(screen.getByText(/Saldos/i));
         expect(screen.getByText('-0.01€').parentElement).toHaveTextContent('Jose');
     });

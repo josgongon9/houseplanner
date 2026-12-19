@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateDueRecurringExpenses } from './recurringExpenses';
 import { deleteExpenseRecord } from './expenseRepository';
-import { getDocs, runTransaction } from './firebase';
+import { getDocs, runTransaction, where } from './firebase';
 vi.mock('./firebase', () => ({ db: {}, collection: (_, name) => name, query: (...args) => args, where: vi.fn(), doc: (_, ...parts) => parts.join('/'), getDocs: vi.fn(), runTransaction: vi.fn() }));
 const rule = { title: 'Alquiler', amount: 800, category: 'home', payerId: 'u1', splitAmong: ['u1', 'u2'], startMonth: '2026-09', endMonth: null, householdId: 'h1', active: true };
 const snapshot = items => ({ docs: items.map(([id, data]) => ({ id, data: () => data })) });
@@ -14,6 +14,27 @@ describe('Recurring expense due dates', () => {
         expect(getDocs).not.toHaveBeenCalled();
         expect(runTransaction).not.toHaveBeenCalled();
     });
+    it('does not fetch history for paused, skipped, future or out-of-scope rules', async () => {
+        const date = new Date(2026, 9, 1);
+        await generateDueRecurringExpenses('h1', date, date, [
+            { ...rule, id: 'paused', active: false },
+            { ...rule, id: 'skipped', skippedMonths: ['2026-10'] },
+            { ...rule, id: 'later', startMonth: '2027-01' },
+            { ...rule, id: 'previous', householdId: 'h2' },
+        ]);
+        expect(getDocs).not.toHaveBeenCalled();
+        expect(runTransaction).not.toHaveBeenCalled();
+    });
+
+    it('reuses synced rules and checks only the matching month for legacy occurrences', async () => {
+        const date = new Date(2026, 9, 1);
+        where.mockImplementation((...args) => args);
+        getDocs.mockResolvedValue(snapshot([['legacy', { recurringId: 'r1', recurringMonth: '2026-10' }]]));
+        await generateDueRecurringExpenses('h1', date, date, [{ ...rule, id: 'r1' }]);
+        expect(getDocs).toHaveBeenCalledExactlyOnceWith(['expenses', ['householdId', '==', 'h1'], ['recurringMonth', '==', '2026-10']]);
+        expect(runTransaction).not.toHaveBeenCalled();
+    });
+
     it('generates on the first or on a later opening with date set to the first, without duplicating retries', async () => {
         getDocs.mockImplementation(async q => q[0] === 'recurringExpenses' ? snapshot([['r1', rule]]) : snapshot([]));
         const saved = new Map();

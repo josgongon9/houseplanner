@@ -45,8 +45,8 @@ export default function CommonAccountBalances({ expenses, members, householdId, 
         finally { setBusy(false); }
     };
     return <section aria-label="Reembolsos de la cuenta común" className="space-y-4">
-        <div className="bg-surface p-6 rounded-2xl border border-slate-700 space-y-4">
-            <h3 className="font-bold text-lg flex items-center gap-2"><TrendingUp className="text-emerald-500" />Cuenta común · {monthLabel}</h3>
+        <div className="app-panel p-3 space-y-3">
+            <h3 className="font-bold text-lg flex items-center gap-2"><TrendingUp className="text-primary shrink-0" />Cuenta común · {monthLabel}</h3>
             {!pending.length && <div className="bg-green-500/20 text-green-400 p-3 rounded-xl text-sm font-bold flex items-center gap-2"><Check size={16} />Este mes está liquidado con la CM.</div>}
             <div className="space-y-4">{balances.map(balance => <div key={balance.id} className="flex items-center gap-3">
                 <Avatar url={member(balance.id)?.photoURL} name={name(balance.id)} />
@@ -55,12 +55,12 @@ export default function CommonAccountBalances({ expenses, members, householdId, 
                 </div>
             </div>)}</div>
         </div>
-        {error && <p role="alert" className="text-rose-300 text-sm">{error}</p>}
+        {error && <p role="alert" className="app-alert-banner">{error}</p>}
         <div className="space-y-2"><h3 className="text-sm font-bold text-slate-500 uppercase tracking-wider pl-2">Cómo liquidar la cuenta común</h3>
             {!pending.length && <div className="p-4 rounded-xl border border-dashed border-slate-700 text-center text-slate-500 text-sm">Sin pagos pendientes de la CM</div>}
             {pending.map(balance => <div key={balance.id} className="bg-surface p-4 rounded-xl border border-slate-700 flex flex-col gap-3 shadow-sm">
                 <div className="flex items-center justify-between gap-3"><div className="flex items-center gap-2 min-w-0 flex-wrap"><div className="flex items-center gap-1"><div className="w-6 h-6 shrink-0 bg-slate-700 rounded-full flex items-center justify-center" aria-label="Cuenta común"><Wallet size={14} /></div><span className="font-bold text-slate-200 text-sm">CM</span></div><span className="text-xs text-slate-500">paga a</span><span className="font-bold text-slate-200 text-sm break-words">{name(balance.id)}</span></div><div className="text-xl font-bold text-white whitespace-nowrap">{euro(balance.amount)}</div></div>
-                <button disabled={busy} onClick={() => settle(balance)} className="w-full py-2 bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500 hover:text-white rounded-lg text-xs font-bold transition-colors disabled:opacity-40">{busy ? 'GUARDANDO…' : 'MARCAR COMO PAGADO'}</button>
+                <button disabled={busy} onClick={() => settle(balance)} className="app-action w-full">{busy ? 'GUARDANDO…' : 'MARCAR COMO PAGADO'}</button>
             </div>)}
         </div>
         {!!history.size && <details><summary className="cursor-pointer text-sm text-slate-400">Liquidaciones de la CM ({history.size})</summary><div className="mt-3 space-y-3">{[...history.values()].sort((a, b) => b.date.localeCompare(a.date)).map(payment => <div key={`${payment.payerId}-${payment.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700 p-3 text-sm"><div><p>CM → {name(payment.payerId)} · {euro(payment.amount)}</p><p className="text-slate-400">Pagado el {payment.date.split('-').reverse().join('/')}</p></div><button disabled={busy} className="px-3 py-2 rounded-lg border border-slate-600 hover:bg-slate-800 disabled:opacity-40" onClick={() => undo(payment)}>Anular liquidación</button></div>)}</div></details>}

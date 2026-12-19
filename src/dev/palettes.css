@@ -1,0 +1,164 @@
+.palette-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px clamp(12px, 2vw, 24px);
+    background: var(--app-panel);
+    color: var(--app-muted);
+    border-bottom: 1px solid var(--app-line);
+    font-size: .8125rem;
+}
+.palette-bar :is(strong, a, button, span, div) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+.palette-bar strong { color: var(--app-text); }
+.palette-bar a:hover { color: var(--app-accent); }
+.palette-bar button {
+    border: 1px solid transparent;
+    border-radius: 12px;
+    min-height: 40px;
+    padding: 5px 8px;
+    font-weight: 650;
+}
+.palette-bar button:hover { background: var(--app-raised); }
+.palette-bar button[aria-pressed=true] {
+    background: var(--app-accent-bg);
+    color: var(--app-accent);
+    border-color: currentColor;
+}
+.palette-bar span { gap: 0; padding-left: 4px; }
+.palette-bar i {
+    width: 15px;
+    height: 15px;
+    border: 1px solid var(--app-panel);
+    border-radius: 50%;
+    margin-left: -4px;
+}
+.palette-bar .palette-mode {
+    background: var(--app-bg);
+    padding: 3px;
+    gap: 0;
+    border-radius: 30px;
+}
+.palette-mode button { border-radius: 24px; min-height: 36px; }
+.palette-mode button[aria-pressed=true] {
+    background: var(--app-accent);
+    color: var(--app-ink);
+    border-color: transparent;
+}
+@media (max-width: 1110px) {
+    .palette-bar { flex-wrap: wrap; gap: 4px; padding: 6px 12px 9px; }
+    .palette-bar .palette-list { order: 1; width: 100%; gap: 3px; }
+    .palette-list button { flex: 1; padding: 5px 0; font-size: .75rem; }
+    .palette-bar a { min-height: 32px; }
+}
+@media (max-width: 550px) {
+    .palette-list button { flex-direction: column; gap: 2px; }
+    .palette-mode button { font-size: .75rem; padding-inline: 6px; gap: 3px; }
+}
+
+/* Each palette has four accents. Keep status colors independent of navigation. */
+:root[data-palette=brisa] {
+    --app-bg: #eff4fc;
+    --app-panel: #fff;
+    --app-raised: #e2ebfb;
+    --app-line: #ced9eb;
+    --app-text: #142646;
+    --app-muted: #4a607d;
+    --ocean: #204fbd;
+    --garden: #006d68;
+    --sun: #aa400d;
+    --berry: #7040ab;
+}
+:root[data-palette=oliva] {
+    --app-bg: #f7f3e7;
+    --app-panel: #fffef9;
+    --app-raised: #efe9d7;
+    --app-line: #dfd9c6;
+    --app-text: #2b3021;
+    --app-muted: #5e604c;
+    --ocean: #4c641e;
+    --garden: #11665c;
+    --sun: #934312;
+    --berry: #a02a53;
+}
+:root[data-palette=aurora] {
+    --app-bg: #0c1323;
+    --app-panel: #162239;
+    --app-raised: #243552;
+    --app-line: #354764;
+    --app-text: #f2f6ff;
+    --app-muted: #b2c1dc;
+    --ocean: #64e6da;
+    --garden: #90c6ff;
+    --sun: #ffba79;
+    --berry: #c9afff;
+}
+:root[data-palette=brisa][data-mode=oscuro] {
+    --app-bg: #101927;
+    --app-panel: #1b2a3e;
+    --app-raised: #2a3c55;
+    --app-line: #394e67;
+    --app-text: #f0f6ff;
+    --app-muted: #b6c8df;
+    --ocean: #a4c7ff;
+    --garden: #67dfce;
+    --sun: #ffb393;
+    --berry: #d3baff;
+}
+:root[data-palette=oliva][data-mode=oscuro] {
+    --app-bg: #171a13;
+    --app-panel: #23271e;
+    --app-raised: #32372b;
+    --app-line: #464c3d;
+    --app-text: #faf6df;
+    --app-muted: #c3c4af;
+    --ocean: #c5de87;
+    --garden: #83d8c6;
+    --sun: #ffbb88;
+    --berry: #ffabc6;
+}
+:root[data-palette=aurora][data-mode=claro] {
+    --app-bg: #eef9f8;
+    --app-panel: #fff;
+    --app-raised: #dcf1ef;
+    --app-line: #c0dcda;
+    --app-text: #152840;
+    --app-muted: #466264;
+    --ocean: #006963;
+    --garden: #2555a4;
+    --sun: #964812;
+    --berry: #6b409f;
+}
+:root[data-palette=original] {
+    --app-bg: #fff5ec;
+    --app-panel: #fffcfa;
+    --app-raised: #f7e7db;
+    --app-line: #e6d3c5;
+    --app-text: #35251d;
+    --app-muted: #76594b;
+    --ocean: #984423;
+    --garden: #705331;
+    --sun: #994414;
+    --berry: #874055;
+}
+[data-palette]:not([data-palette=material])[data-section="/meals"], [data-palette]:not([data-palette=material]) [data-section="/meals"] { --app-accent: var(--sun); }
+[data-palette]:not([data-palette=material])[data-section="/expenses"], [data-palette]:not([data-palette=material]) [data-section="/expenses"],
+[data-palette]:not([data-palette=material])[data-section="/admin"], [data-palette]:not([data-palette=material]) [data-section="/admin"] { --app-accent: var(--berry); }
+[data-palette]:not([data-palette=material])[data-section="/house"], [data-palette]:not([data-palette=material]) [data-section="/house"] { --app-accent: var(--garden); }
+[data-palette]:not([data-palette=material])[data-section="/finances"], [data-palette]:not([data-palette=material]) [data-section="/finances"] { --app-accent: var(--garden); }
+[data-palette=material] .palette-bar {
+    border: 0;
+    background: var(--app-raised);
+}
+[data-palette=material] .palette-list button { border-radius: 24px; }
+[data-palette=material] .palette-list button[aria-pressed=true] {
+    color: var(--on-container);
+    border-color: transparent;
+    box-shadow: var(--shadow);
+    background: var(--app-panel);
+}

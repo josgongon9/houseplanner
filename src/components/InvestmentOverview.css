@@ -1,0 +1,145 @@
+.finance-division.investments {
+    gap: 14px;
+    font-variant-numeric: tabular-nums;
+    container-type: inline-size;
+}
+
+.investment-period {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.investment-period > span { color: var(--app-muted); font-weight: 600; font-size: .875rem; }
+.investment-period .app-subnav button { padding-inline: 18px; }
+.investment-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 14px;
+}
+.investment-overview :is(dd, strong) { font-weight: 700; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.investment-overview dt {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: .83rem;
+    font-weight: 550;
+    color: var(--app-muted);
+}
+.investment-overview dd { font-size: clamp(1.1rem, 2.2cqi, 1.42rem); margin-top: 3px; }
+.investment-overview .investment-total {
+    display: flex;
+    flex-direction: column;
+    padding: 20px 24px;
+    background: linear-gradient(115deg, var(--app-accent-bg), color-mix(in srgb, var(--app-accent-bg) 34%, var(--app-panel)));
+}
+.investment-total h2 { font-size: 1rem; font-weight: 650; }
+.investment-total > strong { font-size: clamp(1.85rem, 4.1cqi, 2.7rem); line-height: 1.25; margin: 6px 0 18px; }
+.investment-total dl, .investment-metrics {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.investment-total dl {
+    margin-top: auto;
+    gap: 8px;
+    border-top: 1px solid color-mix(in srgb, var(--app-accent) 22%, transparent);
+    padding-top: 14px;
+}
+.investment-total dd { font-size: clamp(1rem, 2cqi, 1.25rem); }
+.investment-metrics > div { padding: 14px 20px; align-content: center; }
+.investment-metrics > div:nth-child(even) { border-left: 1px solid var(--app-line); }
+.investment-metrics > div:nth-child(n+3) { border-top: 1px solid var(--app-line); }
+.investment-metrics svg { color: var(--finance-tone, var(--app-accent)); flex: none; }
+.investment-breakdown { padding: 0 16px 6px; }
+.investment-breakdown h2 { display: flex; align-items: center; gap: 8px; padding: 14px 4px 10px; font-size: 1rem; font-weight: 690; }
+.investment-breakdown h2 svg, .investment-row > svg { color: var(--app-accent); }
+.investment-grid {
+    display: grid;
+    grid-template-columns: .58fr 1.1fr 1.1fr 1fr .95fr 1.2fr 18px;
+    gap: 12px;
+    padding: 6px 4px;
+    align-items: center;
+    text-align: right;
+}
+.investment-grid > :first-child { text-align: left; }
+.investment-labels, .investment-row small { color: var(--app-muted); font-size: .775rem; font-weight: 550; }
+.investment-row {
+    width: 100%;
+    min-height: 54px;
+    border-top: 1px solid var(--app-line);
+    font-size: clamp(.85rem, 1.5cqi, .94rem);
+    font-weight: 540;
+    overflow-wrap: anywhere;
+}
+.investment-row:is(:hover, :focus-visible) { background: var(--app-raised); border-radius: 10px; }
+.investment-row small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.investment-row > strong { font-size: 1rem; }
+.investment-year-total { position: relative; }
+.investment-year-total::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    top: calc(100% + 2px);
+    height: 3px;
+    width: var(--share);
+    background: currentColor;
+    border-radius: 3px;
+}
+.investment-more { display: flex; margin: 8px auto; color: var(--app-accent); }
+.investment-tabs > button { padding-inline: 16px; }
+.investment-tabs span { font-size: .75rem; }
+.investments .finance-history-header { padding: 12px 16px; }
+.investments .finance-history-header .app-field { display: flex; align-items: center; min-width: 0; margin-left: auto; }
+.investments .finance-history-header select { width: auto; max-width: 100%; min-width: 0; min-height: 42px; font-size: .875rem; }
+.investments .finance-movement-list { margin-top: 0; }
+.investments .finance-movement-list li { padding: 12px 16px; }
+
+@container (max-width: 675px) {
+    .investment-overview { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .investment-overview .investment-total { padding: 14px 16px; }
+    .investment-total > strong { margin: 3px 0 12px; }
+    .investment-total dl { padding-top: 10px; }
+    .investment-metrics > div { padding: 10px 15px; }
+    .investment-breakdown { padding-inline: 12px; }
+    .investment-breakdown h2 { padding-bottom: 12px; }
+    .investment-labels { display: none; }
+    .investment-row {
+        grid-template-columns: repeat(4, minmax(0, 1fr)) 18px;
+        gap: 10px 6px;
+        padding-block: 12px;
+        text-align: left;
+    }
+    .investment-row small { display: block; position: static; width: auto; height: auto; clip-path: none; }
+    .investment-year-total { grid-area: 1 / 3 / 2 / 5; text-align: right; }
+    .investment-row > svg { grid-area: 1 / 5; }
+    .investment-row > strong:first-child { grid-column: span 2; }
+    .investment-tabs { width: 100%; }
+    .investments .finance-history-header .app-field { flex: 1; margin-left: 0; }
+    .investments .finance-history-header .app-action { margin-left: auto; }
+}
+@container (max-width: 470px) {
+    .investment-period .app-subnav button { padding-inline: 10px; }
+    .investment-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 18px; gap: 8px; }
+    .investment-row > strong:first-child { grid-column: 1; }
+    .investment-year-total { grid-area: 1 / 2 / 2 / 3; }
+    .investment-row > svg { grid-area: 1 / 3; }
+    .investment-row > span:nth-child(odd) { grid-column: 2 / -1; text-align: right; }
+    .investment-row > span:nth-child(even) { grid-column: 1; }
+    .investment-row small { font-size: .73rem; }
+    .investments .finance-history-header { padding-inline: 10px; }
+    .investments .finance-history-header .app-field span { position: absolute; clip-path: inset(50%); }
+    .investments .finance-history-header select { width: 100%; }
+    .investments .finance-history-header .app-action { padding-inline: 10px; }
+    .investments .finance-movement-list li { padding-inline: 12px; }
+    .investment-overview dt { font-size: .77rem; gap: 4px; }
+    .investment-total dl { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+    .investment-metrics > div { padding-inline: 12px; }
+}
+@container (max-width: 345px) {
+    .investment-period .app-subnav svg { display: none; }
+    .investment-period .app-subnav button { padding-inline: 8px; }
+    .investment-period .app-period button { min-width: 34px; }
+    .investment-metrics > div { padding-inline: 9px; }
+    .investment-add-type { display: none; }
+}

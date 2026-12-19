@@ -1,0 +1,110 @@
+.profile-appearance {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px;
+    gap: 8px 16px;
+}
+.appearance-modes { width: min(100%, 350px); }
+.appearance-modes > button { padding-inline: 5px; gap: 5px; }
+@media (max-width: 380px) {
+    .appearance-modes > button { font-size: .8125rem; gap: 3px; }
+}
+
+:root[data-mode=oscuro] {
+    --app-ink: #0b182a;
+    --app-success: #77e7ac;
+    --app-warning: #ffcd78;
+    --app-alert-bg: #402032;
+    --app-alert-hover: #532b40;
+    --app-alert-line: #bd6179;
+    --app-alert-text: #ffb3c2;
+}
+:root[data-mode=claro] {
+    --app-ink: white;
+    --app-success: #096644;
+    --app-warning: #8d4a08;
+    --app-alert-bg: #fff0f1;
+    --app-alert-hover: #ffe2e6;
+    --app-alert-line: #d37886;
+    --app-alert-text: #a8183c;
+}
+[data-palette] body { color: var(--app-text); }
+[data-mode=claro] body, [data-mode=claro] body :is(input, select, textarea) { color-scheme: light; }
+[data-palette] { --app-accent: var(--ocean); }
+[data-palette] :is(.app-nav-link, .app-brand-mark) { --app-accent: var(--ocean); }
+[data-palette], [data-palette] .app-nav-link {
+    --app-accent-bg: color-mix(in srgb, var(--app-accent) 11%, var(--app-panel));
+    --accent-line: color-mix(in srgb, var(--app-accent) 42%, var(--app-panel));
+    --field-line: color-mix(in srgb, var(--app-muted) 65%, var(--app-panel));
+}
+[data-palette] .app-nav { background: var(--app-panel); }
+[data-palette] .app-nav-link svg { color: var(--app-accent); }
+[data-palette] .app-nav-link[aria-current=page] { border-color: var(--accent-line); }
+[data-palette] :is(.app-action, .house-page button.house-primary):hover {
+    background: color-mix(in srgb, var(--app-accent) 85%, var(--app-text));
+}
+[data-palette] .app-switch-track, [data-palette] ::-webkit-scrollbar-thumb,
+[data-palette]::-webkit-scrollbar-thumb { background: var(--field-line); }
+[data-palette] :is(.house-field input, .house-field select, .house-field textarea, .house-dialog, .house-category-confirm) {
+    border-color: var(--field-line);
+}
+[data-palette] .plan-day-card[data-today=true] {
+    border-color: var(--accent-line);
+    background: linear-gradient(115deg, var(--app-accent-bg), var(--app-panel));
+}
+[data-palette] .plan-meal { --turn: var(--sun); }
+[data-palette] .plan-meal[data-turn=dinner] { --turn: var(--berry); }
+[data-palette] .plan-meal:not([data-empty=true], [data-warning=true]) {
+    background: color-mix(in srgb, var(--turn) 7%, var(--app-panel));
+    border-color: color-mix(in srgb, var(--turn) 24%, var(--app-panel));
+}
+[data-palette] .plan-meal .plan-meal-label,
+[data-palette] .plan-meal[data-turn] .plan-meal-label svg { color: var(--turn); }
+[data-palette] button.plan-meal[data-turn]:not([data-warning=true]):hover {
+    background: color-mix(in srgb, var(--turn) 13%, var(--app-panel));
+    border-color: var(--turn);
+}
+[data-palette] .plan-toolbar .plan-gap-action:hover { background: var(--app-raised); }
+[data-palette] .plan-month-day:not([aria-current=date]) { background: var(--app-panel); }
+[data-palette] .plan-dots i:not([data-filled=true]) { border-color: var(--field-line); }
+[data-palette] :is(.plan-result[data-selected=true], .finance-save-dock) { border-color: var(--accent-line); }
+
+[data-palette] .finance-page {
+    --finance-positive: var(--app-success);
+    --finance-negative: var(--app-alert-text);
+}
+[data-palette] .finance-page [data-tone] {
+    --finance-tone-bg: color-mix(in srgb, var(--finance-tone) 7%, var(--app-panel));
+    --finance-tone-line: color-mix(in srgb, var(--finance-tone) 32%, var(--app-panel));
+}
+[data-palette] .house-have { --status: var(--app-success); }
+[data-palette] .house-pending { --status: var(--app-warning); }
+[data-palette] .house-gift { --status: var(--berry); }
+[data-palette] .house-page :is(.house-field select.house-status-filter, span):is(.house-have, .house-pending, .house-gift) {
+    color: var(--status);
+    background: color-mix(in srgb, var(--status) 10%, var(--app-panel));
+    border-color: var(--status);
+}
+
+/* Tailwind utilities used by the expense editor, profile and admin screens. */
+[data-palette] :is(.text-slate-100, .text-slate-200, .text-slate-300, .text-white, .hover\:text-white:hover) { color: var(--app-text); }
+[data-palette] :is(.text-slate-400, .text-slate-500, .text-slate-600, .text-slate-700) { color: var(--app-muted); }
+[data-palette] :is(.bg-slate-950, .bg-slate-900, .bg-slate-900\/50, .bg-slate-900\/30, .bg-black\/20, .bg-black\/30, .bg-black\/50) { background: var(--app-bg); }
+[data-palette] .bg-slate-800 { background: var(--app-panel); }
+[data-palette] :is(.bg-slate-700, .hover\:bg-slate-700:hover, .hover\:bg-slate-800:hover, .hover\:bg-slate-600:hover) { background: var(--app-raised); }
+[data-palette] :is(.border-slate-700, .border-slate-700\/70, .border-slate-800, .border-slate-800\/50),
+[data-palette] .divide-slate-700 > * + * { border-color: var(--app-line); }
+[data-palette] :is(.border-slate-600, .hover\:border-slate-500:hover, .hover\:border-slate-700:hover) { border-color: var(--field-line); }
+[data-palette] :is(.text-primary, .hover\:text-primary:hover) { color: var(--app-accent); }
+[data-palette] .bg-primary { background: var(--app-accent); color: var(--app-ink); }
+[data-palette] :is(.bg-primary\/5, .bg-primary\/10, .bg-primary\/20, .hover\:bg-primary\/20:hover) { background: var(--app-accent-bg); }
+[data-palette] :is(.border-primary, .border-primary\/30, .border-primary\/40, .border-primary\/50, .border-primary\/60, .hover\:border-primary\/50:hover) { border-color: var(--accent-line); }
+[data-palette] :is(.text-emerald-300, .text-emerald-400, .text-emerald-500, .text-green-400) { color: var(--app-success); }
+[data-palette] :is(.text-amber-300, .text-amber-400) { color: var(--app-warning); }
+[data-palette] :is(.text-red-300, .text-red-400, .text-red-500, .text-rose-300, .hover\:text-red-300:hover, .hover\:text-red-400:hover, .hover\:text-rose-300:hover) { color: var(--app-alert-text); }
+[data-palette] :is(.text-violet-300\/70, .text-violet-400\/70, .text-violet-400, .hover\:text-violet-400:hover) { color: var(--berry); }
+[data-palette] :is(.text-sky-300, .hover\:text-blue-400:hover) { color: var(--ocean); }
+[data-palette] :is(.bg-emerald-500, .hover\:bg-emerald-500:hover, .hover\:bg-emerald-600:hover) { background: #067450; color: white; }
+[data-palette] .hover\:bg-red-600:hover { color: white; }

@@ -1,20 +1,26 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useMemo } from 'react';
 import { useStore } from '../context/StoreContext';
 import { expenseAllocation, expenseSharesInCents, validateExpenseAllocation } from '../lib/expenseAllocation';
 import { DEFAULT_HOUSE_STATS_CATEGORIES, expenseCategories, OTHER_EXPENSE_CATEGORY } from '../lib/expenseCategories';
 import Avatar from '../components/Avatar';
+import AppDialog from '../components/AppDialog';
+import './Expenses.css';
 import CommonAccountBalances from '../components/CommonAccountBalances';
 import { cents, isCommonExpense, pendingCents } from '../lib/commonAccount';
-import BankImports from '../components/BankImports';
 import useBankImports from '../hooks/useBankImports';
 import { flattenBankImports } from '../lib/bankImport';
-import { Plus, ArrowLeft, DollarSign, TrendingUp, Calendar, User, Users, ArrowRightLeft, Check, X, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Lock, Unlock, Grid, PieChart as PieChartIcon, Trash, Edit, Divide, Percent, Zap, Flame, Droplets, BarChart2, Home, Settings, Palette, GripVertical, Repeat, ToggleLeft, ToggleRight } from 'lucide-react';
+import { Plus, ArrowLeft, Landmark, List, TrendingUp, Calendar, User, Users, ArrowRightLeft, Check, X, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Lock, Grid, PieChart as PieChartIcon, Trash, Edit, Divide, Percent, Home, Settings, Palette, Repeat, ToggleLeft, ToggleRight } from 'lucide-react';
 import { format, parseISO, startOfMonth, endOfMonth, subMonths, addMonths, isSameMonth, startOfYear, endOfYear, eachMonthOfInterval, isThisMonth, addYears, subYears } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip as RechartsTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, Brush } from 'recharts';
+import ExpenseChart from '../components/ExpenseChart';
+import { formatMoney, formatShare } from '../lib/money';
+import { expenseTotalCents, indexExpenses, monthlyStats } from '../lib/expenseSummary';
+
+const HouseExpenseCharts = lazy(() => import('../components/HouseExpenseCharts'));
+const BankImports = lazy(() => import('../components/BankImports'));
 
 const settlementTitle = date => `Liquidación ${format(date, 'MMMM', { locale: es })}`;
-const euro = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+const expenseDate = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' });
 
 function orderExpenseList(expenses) {
     const lastLegacyTimes = new Map();
@@ -26,26 +32,66 @@ function orderExpenseList(expenses) {
         const legacySettlement = !hasCreationTime && expense.category === 'settlement' && expense.date.length === 10;
         const time = hasCreationTime ? createdAt : date.getTime();
         if (!hasCreationTime && !legacySettlement) lastLegacyTimes.set(day, Math.max(time, lastLegacyTimes.get(day) ?? time));
-        return { expense, day, time, legacySettlement };
+        return { expense, day, time, legacySettlement, dayLabel: expenseDate.format(date) };
     });
     // Date-only settlements have no recorded time. Place them after the older entries for the same day.
     const orderTime = entry => entry.legacySettlement ? (lastLegacyTimes.get(entry.day) ?? entry.time) + 1 : entry.time;
-    return entries.sort((a, b) => b.day.localeCompare(a.day) || orderTime(b) - orderTime(a))
-        .map(({ expense }) => expense);
+    return entries.sort((a, b) => b.day.localeCompare(a.day) || orderTime(b) - orderTime(a));
 }
 
+const ExpenseEntries = React.memo(function ExpenseEntries({ expenses, membersById, categoriesById, memberCount, onEdit }) {
+    const expenseList = useMemo(() => orderExpenseList(expenses), [expenses]);
+    return (
+        <div className="app-panel expense-entries">{expenseList.map(({ expense: exp, dayLabel }) => {
+            const payer = membersById.get(exp.payerId);
+            const isSettlement = exp.category === 'settlement';
+
+            const splitCount = (exp.splitAmong && exp.splitAmong.length > 0) ? exp.splitAmong.length : memberCount;
+            const isIndividual = splitCount === 1;
+
+            return (
+                <article className="expense-row" key={exp.id}>
+                    <span className="expense-icon" aria-hidden="true">
+                        {isSettlement ? <ArrowRightLeft size={16} /> : categoriesById.get(exp.category)?.icon || '📦'}
+                    </span>
+                    <div className="expense-info">
+                        <h4><button type="button" onClick={() => onEdit(exp)}>{exp.title}</button></h4>
+                        <span>{dayLabel} · Pagó {payer?.displayName?.split(' ')[0] || 'Ex-miembro'}
+                            {isCommonExpense(exp) && ' · A cargo de la CM'}
+                        </span>
+                    </div>
+                    <span className="expense-amount">
+                        <strong className={isSettlement ? 'text-[color:var(--app-success)]' : undefined}>{formatMoney(exp.amount)}</strong>
+                        {!isSettlement && <span className="expense-markers">
+                            {exp.recurringId && <span title="Gasto Recurrente"><Repeat size={14} /></span>}
+                            <span title={isIndividual ? 'Gasto Individual' : 'Gasto Compartido'}>
+                                {isIndividual ? <User size={14} /> : <Users size={14} />}
+                            </span>
+                        </span>}
+                    </span>
+                </article>
+            );
+        })}</div>
+    );
+});
+
 export default function Expenses() {
-    const { expenses, addExpense, updateExpense, deleteExpense, recordPersonalSettlement, recurringExpenses, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, householdMembers, user, household, deleteExpenseCategory, updateAllExpenseCategories, updateHouseStatsCategories, updateHouseStatsPeriod, updateHouseStatsCategoryColor, updateHouseStatsPersons } = useStore();
+    const { expenses, expensesLoading, expensesError, retryExpenses, addExpense, updateExpense, deleteExpense, recordPersonalSettlement, recurringExpenses, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, householdMembers, user, household, deleteExpenseCategory, updateAllExpenseCategories, updateHouseStatsCategories, updateHouseStatsPeriod, updateHouseStatsCategoryColor, updateHouseStatsPersons } = useStore();
     const [viewMode, setViewMode] = useState('month'); // 'month' | 'year'
     const [activeTab, setActiveTab] = useState('expenses'); // 'expenses' | 'balances' | 'charts' | 'house'
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const selectedMonth = format(currentMonth, 'yyyy-MM');
     const { reports: bankReports, loading: bankLoading, error: bankError } = useBankImports(household?.id, user?.uid);
     const categories = expenseCategories(household);
+    const membersById = useMemo(() => new Map(householdMembers.map(member => [member.id, member])), [householdMembers]);
+    const categoriesById = useMemo(() => new Map(categories.map(item => [item.id, item])), [categories]);
     const memberIds = useMemo(() => householdMembers.map(member => member.id), [householdMembers]);
     const bankExpenses = useMemo(() => flattenBankImports(bankReports, categories), [bankReports, categories]);
-    const allChartExpenses = useMemo(() => [...expenses, ...bankExpenses], [expenses, bankExpenses]);
-    const monthlyBankExpenses = useMemo(() => bankExpenses.filter(exp => isSameMonth(parseISO(exp.date), currentMonth)), [bankExpenses, currentMonth]);
+    const expensesFor = useMemo(() => indexExpenses(expenses), [expenses]);
+    const bankFor = useMemo(() => indexExpenses(bankExpenses), [bankExpenses]);
+    const monthlyExpenses = expensesFor(currentMonth);
+    const monthlyBankExpenses = bankFor(currentMonth);
+    const showingCharts = viewMode === 'month' && activeTab === 'charts';
 
     // Modal State
     const [showAdd, setShowAdd] = useState(false);
@@ -67,7 +113,7 @@ export default function Expenses() {
     const [settlementMonth, setSettlementMonth] = useState('');
     const [settlementBusy, setSettlementBusy] = useState(false);
     const [settlementError, setSettlementError] = useState(null);
-    const editedExpense = editingId ? expenses.find(expense => expense.id === editingId) : null;
+    const editedExpense = useMemo(() => editingId ? expenses.find(expense => expense.id === editingId) : null, [expenses, editingId]);
     const chargeSelector = (
         <label className="block text-xs font-medium text-slate-400">A cargo de<select aria-label="A cargo de" value={chargeTo} onChange={event => { setChargeTo(event.target.value); if (event.target.value === 'common' && category === 'settlement') setCategory(''); }} className="mt-1 w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-sm text-white"><option value="people">Personas</option><option value="common">Cuenta común (CM)</option></select></label>
     );
@@ -87,11 +133,6 @@ export default function Expenses() {
     const [editingCategoryId, setEditingCategoryId] = useState(null);
     const [editCatName, setEditCatName] = useState("");
     const [editCatIcon, setEditCatIcon] = useState("");
-
-    // Filter expenses by selected month
-    const monthlyExpenses = useMemo(() => {
-        return expenses.filter(exp => isSameMonth(parseISO(exp.date), currentMonth));
-    }, [expenses, currentMonth]);
 
     // Person filter state — by default show current user's expenses (individual + shared)
     const [selectedPersons, setSelectedPersons] = useState(() => user ? [user.uid] : []);
@@ -128,7 +169,6 @@ export default function Expenses() {
             return selectedPersons.some(uid => split.includes(uid));
         });
     }, [monthlyExpenses, selectedPersons]);
-    const expenseList = useMemo(() => orderExpenseList(filteredMonthlyExpenses), [filteredMonthlyExpenses]);
     const chartMonthlyExpenses = useMemo(() => [...filteredMonthlyExpenses, ...monthlyBankExpenses], [filteredMonthlyExpenses, monthlyBankExpenses]);
 
     // Handle opening modal for CREATE
@@ -149,7 +189,7 @@ export default function Expenses() {
     }
 
     // Handle opening modal for EDIT
-    const handleEdit = (exp) => {
+    const handleEdit = React.useCallback((exp) => {
         setEditingId(exp.id);
         setTitle(exp.title);
         setAmount(exp.amount);
@@ -162,7 +202,7 @@ export default function Expenses() {
         setSettlementMonth(exp.category === 'settlement' ? format(parseISO(exp.date), 'yyyy-MM') : '');
         setIsRecurring(false); // When editing existing expense, don't show recurring toggle
         setShowAdd(true);
-    }
+    }, []);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -303,10 +343,10 @@ export default function Expenses() {
             .map(([uid, amount]) => ({
                 uid,
                 amount: amount / 100,
-                member: householdMembers.find(m => m.id === uid) || { id: uid, displayName: 'Ex-miembro' }
+                member: membersById.get(uid) || { id: uid, displayName: 'Ex-miembro' }
             }))
             .sort((a, b) => b.amount - a.amount);
-    }, [monthlyExpenses, householdMembers, memberIds]);
+    }, [monthlyExpenses, membersById, memberIds]);
 
     const transactions = useMemo(() => {
         let debtList = [];
@@ -346,12 +386,11 @@ export default function Expenses() {
         return debtList;
     }, [balances]);
 
-    const totalMonthly = chartMonthlyExpenses
-        .filter(e => e.category !== 'settlement')
-        .reduce((acc, curr) => acc + Number(curr.amount), 0);
+    const totalMonthly = useMemo(() => expenseTotalCents(chartMonthlyExpenses) / 100, [chartMonthlyExpenses]);
 
     const isSettled = transactions.length === 0 && monthlyExpenses.length > 0;
-    const hasPendingBalances = transactions.length > 0 || monthlyExpenses.some(expense => pendingCents(expense) > 0);
+    const hasPendingBalances = useMemo(() => transactions.length > 0 || monthlyExpenses.some(expense => pendingCents(expense) > 0),
+        [transactions, monthlyExpenses]);
     const isMonthSettled = isSettled && !hasPendingBalances;
 
     // --- YEAR OVERVIEW DATA ---
@@ -359,14 +398,11 @@ export default function Expenses() {
         if (viewMode !== 'year') return [];
         const start = startOfYear(currentMonth);
         const end = endOfYear(currentMonth);
-        const totals = Array(12).fill(0);
-        for (const expense of allChartExpenses) {
-            if (expense.category === 'settlement') continue;
-            const date = parseISO(expense.date);
-            if (date.getFullYear() === currentMonth.getFullYear()) totals[date.getMonth()] += cents(expense.amount);
-        }
-        return eachMonthOfInterval({ start, end }).map(month => ({ month, totalCents: totals[month.getMonth()] }));
-    }, [allChartExpenses, currentMonth, viewMode]);
+        return eachMonthOfInterval({ start, end }).map(month => ({
+            month,
+            totalCents: expenseTotalCents(expensesFor(month)) + expenseTotalCents(bankFor(month)),
+        }));
+    }, [expensesFor, bankFor, currentMonth, viewMode]);
     const today = new Date();
     const elapsedMonths = yearMonths.filter(({ month }) => month <= today);
     const averageMonthlyExpense = elapsedMonths.length
@@ -386,25 +422,29 @@ export default function Expenses() {
         return [...expenseMap].map(([uid, amount]) => ({
             uid,
             amount: amount / 100,
-            member: householdMembers.find(m => m.id === uid)
+            member: membersById.get(uid)
         })).sort((a, b) => b.amount - a.amount);
-    }, [filteredMonthlyExpenses, householdMembers, memberIds]);
+    }, [filteredMonthlyExpenses, membersById, memberIds]);
 
     const individualChartData = useMemo(() => {
-        const colors = ['#10B981', '#3B82F6', '#F59E0B', '#F97316', '#8B5CF6', '#EC4899'];
+        if (!showingCharts) return [];
+        const colors = ['#ffb38b', '#64c7b5', '#b5a2ff', '#f7d272', '#f38ea7', '#8dc9ff'];
         const data = individualPaid
             .filter(p => p.amount > 0)
             .map((p, i) => ({
-                name: p.member?.displayName?.split(' ')[0] || '???',
+                id: p.uid,
+                member: p.member,
+                name: p.member?.displayName || 'Ex-miembro',
                 value: p.amount,
                 color: colors[i % colors.length]
             }));
         const commonTotal = monthlyBankExpenses.reduce((sum, entry) => sum + entry.amount, 0);
-        if (commonTotal > 0) data.push({ name: 'Cuenta común', value: commonTotal, color: '#06B6D4' });
+        if (commonTotal > 0) data.push({ id: 'bank', name: 'Cuenta común', value: commonTotal, color: '#06B6D4' });
         return data;
-    }, [individualPaid, monthlyBankExpenses]);
+    }, [showingCharts, individualPaid, monthlyBankExpenses]);
 
     const chartData = useMemo(() => {
+        if (!showingCharts) return [];
         const data = {};
         categories.forEach(c => {
             if (c.id !== 'settlement') data[c.id] = 0;
@@ -423,13 +463,14 @@ export default function Expenses() {
         return chartCategories
             .filter(c => c.id !== 'settlement' && data[c.id] > 0)
             .map(c => ({
+                id: c.id,
                 name: c.name,
                 icon: c.icon,
                 value: data[c.id],
                 color: c.color
             }))
             .sort((a, b) => b.value - a.value);
-    }, [chartMonthlyExpenses, categories]);
+    }, [showingCharts, chartMonthlyExpenses, categories]);
 
     const statsCategoryIds = useMemo(() => {
         return household?.houseStatsCategories || DEFAULT_HOUSE_STATS_CATEGORIES;
@@ -447,66 +488,32 @@ export default function Expenses() {
         }).filter(Boolean);
     }, [statsCategoryIds, categories, household?.houseStatsCategoryColors]);
 
+    const customPeriod = household?.houseStatsPeriod?.mode === 'custom';
     const yearUtilityData = useMemo(() => {
+        if (activeTab !== 'house') return [];
         let start, end;
-        if (household?.houseStatsPeriod?.mode === 'custom' && household.houseStatsPeriod.start && household.houseStatsPeriod.end) {
+        if (customPeriod) {
+            if (!household.houseStatsPeriod.start || !household.houseStatsPeriod.end) return [];
             start = startOfMonth(parseISO(household.houseStatsPeriod.start));
             end = endOfMonth(parseISO(household.houseStatsPeriod.end));
+            if (!(start <= end)) return [];
         } else {
             start = startOfYear(currentMonth);
             end = endOfYear(currentMonth);
         }
 
-        const monthsInInterval = eachMonthOfInterval({ start, end });
+        return eachMonthOfInterval({ start, end }).map(month => ({
+            name: format(month, start.getFullYear() === end.getFullYear() ? 'MMM' : 'MMM yy', { locale: es }),
+            period: format(month, 'MMMM yyyy', { locale: es }),
+            ...monthlyStats([...expensesFor(month), ...bankFor(month)], statsCategoryIds, household?.houseStatsPersons ?? []),
+        }));
+    }, [activeTab, expensesFor, bankFor, currentMonth, statsCategoryIds, customPeriod, household?.houseStatsPeriod, household?.houseStatsPersons]);
 
-        const statsPersonIds = household?.houseStatsPersons || [];
-
-        return monthsInInterval.map(m => {
-            const mExpensesAll = allChartExpenses.filter(e => isSameMonth(parseISO(e.date), m));
-            
-            // Filter by selected persons (if any are selected)
-            // Empty array means show everyone
-            const mExpenses = statsPersonIds.length === 0 
-                ? mExpensesAll 
-                : mExpensesAll.filter(exp => {
-                    const split = exp.splitAmong || [];
-                    // Show shared expenses (split among multiple people) or individual expenses of selected persons
-                    if (split.length !== 1) return true;
-                    return statsPersonIds.some(uid => split.includes(uid));
-                });
-
-            const monthData = {
-                name: format(m, 'MMM', { locale: es }).toUpperCase(),
-                selectedTotal: 0,
-                absoluteTotal: mExpenses
-                    .filter(e => e.category !== 'settlement')
-                    .reduce((acc, curr) => acc + Number(curr.amount), 0)
-            };
-
-            statsCategoryIds.forEach(catId => {
-                const amount = mExpenses.filter(e => e.category === catId).reduce((acc, curr) => acc + Number(curr.amount), 0);
-                monthData[catId] = amount;
-                monthData.selectedTotal += amount;
-            });
-
-            return monthData;
-        });
-    }, [allChartExpenses, currentMonth, statsCategoryIds, household?.houseStatsPeriod, household?.houseStatsPersons]);
-
-    const statsTitle = useMemo(() => {
-        if (household?.houseStatsPeriod?.mode === 'custom' && household.houseStatsPeriod.start && household.houseStatsPeriod.end) {
-            const start = parseISO(household.houseStatsPeriod.start);
-            const end = parseISO(household.houseStatsPeriod.end);
-            return `${format(start, 'MMM yy', { locale: es })} - ${format(end, 'MMM yy', { locale: es })}`;
-        }
-        return format(currentMonth, 'yyyy');
-    }, [household?.houseStatsPeriod, currentMonth]);
-
-    const yearlyUtilityTotals = useMemo(() => {
+    const statsSummary = useMemo(() => {
         const totals = {};
-        statsCategoryIds.forEach(catId => {
-            totals[catId] = yearUtilityData.reduce((acc, curr) => acc + (curr[catId] || 0), 0);
-        });
+        for (const id of [...statsCategoryIds, 'absoluteTotal']) {
+            totals[id] = yearUtilityData.reduce((sum, row) => sum + cents(row[id]), 0) / 100;
+        }
         return totals;
     }, [yearUtilityData, statsCategoryIds]);
 
@@ -591,34 +598,91 @@ export default function Expenses() {
 
                                     </>);
 
-    return (
-        <div className="p-4 space-y-4 pb-24">
+    if (expensesLoading || expensesError) {
+        return <main className="app-page expenses-page">
+            <h1 className="app-page-title">Gastos</h1>
+            {expensesError ? <>
+                <p className="app-alert-banner" role="alert">{expensesError}</p>
+                <button className="app-control" type="button" onClick={retryExpenses}>Reintentar</button>
+            </> : <p className="app-loading" role="status">Cargando gastos…</p>}
+        </main>;
+    }
 
-            <header className="flex justify-between items-center mb-2">
-                <h1 className="text-2xl font-bold bg-gradient-to-r from-emerald-400 to-teal-600 bg-clip-text text-transparent">Gastos</h1>
-                <div className="flex gap-2">
-                    {activeTab === 'house' && (
+    return (
+        <main className="app-page expenses-page">
+            <header className="app-page-header expenses-header">
+                <h1 className="app-page-title sr-only sm:not-sr-only">Gastos</h1>
+                {activeTab === 'house' ? (
+                    <>
+                        <button className="app-control" onClick={() => setActiveTab('expenses')} title="Volver">
+                            <ArrowLeft size={16} /><span className="sr-only min-[390px]:not-sr-only">Volver</span>
+                        </button>
+                        {customPeriod ? <span className="expense-range">{yearUtilityData.length
+                            ? `${yearUtilityData[0].period} – ${yearUtilityData.at(-1).period}` : 'Periodo'}</span>
+                            : <div className="app-period" role="group" aria-label="Año de las estadísticas">
+                                <button className="app-control" aria-label="Año anterior" onClick={() => setCurrentMonth(subYears(currentMonth, 1))}><ChevronLeft size={18} /></button>
+                                <strong>{currentMonth.getFullYear()}</strong>
+                                <button className="app-control" aria-label="Año siguiente" onClick={() => setCurrentMonth(addYears(currentMonth, 1))}><ChevronRight size={18} /></button>
+                            </div>}
+                    </>
+                ) : (
+                    <div className="app-panel expense-period">
                         <button
-                            onClick={() => setActiveTab('expenses')}
-                            className="flex items-center gap-2 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-bold transition-all border border-slate-700 shadow-sm mr-2"
+                            onClick={() => setCurrentMonth(viewMode === 'year' ? subYears(currentMonth, 1) : subMonths(currentMonth, 1))}
+                            aria-label={viewMode === 'year' ? 'Año anterior' : 'Mes anterior'}
+                            className="app-control"
                         >
-                            <ArrowLeft size={16} /> Volver
+                            <ChevronLeft size={20} />
+                        </button>
+                        <div className="expense-period-info">
+                            <button
+                                onClick={() => setCurrentMonth(new Date())}
+                                className="expense-date"
+                            >
+                                {viewMode === 'year' ? format(currentMonth, 'yyyy') : <><span className="expense-month-long">{format(currentMonth, 'MMMM', { locale: es })}</span><span className="expense-month-short">{format(currentMonth, 'MMM', { locale: es })}</span> {format(currentMonth, 'yyyy')}</>}
+                                {!isSameMonth(currentMonth, new Date()) && (
+                                    <span className="bg-primary/10 text-primary text-xs px-2 py-0.5 rounded-lg border border-primary/30">
+                                        Hoy
+                                    </span>
+                                )}
+                            </button>
+                            {viewMode === 'month' && (
+                                <div className="expense-total">
+                                    <span className="text-xs text-primary font-bold tabular-nums">
+                                        Total: {formatMoney(totalMonthly)}
+                                    </span>
+                                    {isMonthSettled && (
+                                        <span className="text-[10px] text-green-400 font-bold bg-green-500/10 px-2 py-0.5 rounded-full border border-green-500/30 flex items-center gap-1">
+                                            <Lock size={10} /> CERRADO
+                                        </span>
+                                    )}
+                                </div>
+                            )}
+                            {viewMode === 'year' && (
+                                <p className="text-xs text-slate-400">
+                                    Media mensual <strong className="ml-1 text-slate-200">{averageMonthlyExpense === null ? '—' : formatMoney(averageMonthlyExpense)}</strong>
+                                </p>
+                            )}
+                        </div>
+                        <button
+                            onClick={() => setCurrentMonth(viewMode === 'year' ? addYears(currentMonth, 1) : addMonths(currentMonth, 1))}
+                            aria-label={viewMode === 'year' ? 'Año siguiente' : 'Mes siguiente'}
+                            className="app-control"
+                        >
+                            <ChevronRight size={20} />
+                        </button>
+                    </div>
+                )}
+                <div className="app-toolbar-actions">
+                    {activeTab === 'house' ? (
+                        <button onClick={() => setShowHouseSettings(true)} className="app-control" title="Configurar Categorías">
+                            <Settings size={19} />
+                        </button>
+                    ) : (
+                        <button onClick={() => { setActiveTab('house'); setViewMode('month'); }} className="app-control" title="Estadísticas de la Casa">
+                            <Home size={20} />
                         </button>
                     )}
-                    <button
-                        onClick={() => {
-                            if (activeTab === 'house') {
-                                setActiveTab('expenses');
-                            } else {
-                                setActiveTab('house');
-                                if (viewMode !== 'month') setViewMode('month');
-                            }
-                        }}
-                        className={`p-2 rounded-full transition-colors ${activeTab === 'house' && viewMode === 'month' ? 'bg-emerald-500 text-white shadow' : 'bg-surface border border-slate-700 text-slate-400 hover:text-white'}`}
-                        title="Estadísticas de la Casa"
-                    >
-                        <Home size={20} />
-                    </button>
                     <button
                         onClick={() => {
                             if (activeTab === 'house') {
@@ -628,72 +692,22 @@ export default function Expenses() {
                                 setViewMode(viewMode === 'year' ? 'month' : 'year');
                             }
                         }}
-                        className={`p-2 rounded-full transition-colors ${viewMode === 'year' && activeTab !== 'house' ? 'bg-emerald-500 text-white shadow' : 'bg-surface border border-slate-700 text-slate-400 hover:text-white'}`}
+                        className="app-control"
                         title={viewMode === 'year' ? "Ver Mes" : "Ver Año"}
                     >
                         {viewMode === 'year' ? <Calendar size={20} /> : <Grid size={20} />}
                     </button>
-                    {!showAdd && viewMode === 'month' && activeTab !== 'house' && activeTab !== 'bank' && (
+                    {viewMode === 'month' && activeTab !== 'house' && activeTab !== 'bank' && (
                         <button
                             onClick={handleOpenAdd}
                             aria-label="Añadir gasto"
-                            className="bg-emerald-500 hover:bg-emerald-600 text-white p-2 rounded-full shadow-lg transition-transform active:scale-95"
+                            className="app-action"
                         >
-                            <Plus size={24} />
+                            <Plus size={19} /> <span className="hidden sm:inline">Añadir gasto</span>
                         </button>
                     )}
                 </div>
             </header>
-
-            {/* Navigation Header */}
-            {activeTab !== 'house' && (
-                <div className="flex items-center justify-between bg-surface p-2 rounded-xl border border-slate-700">
-                    <button
-                        onClick={() => setCurrentMonth(viewMode === 'year' ? subYears(currentMonth, 1) : subMonths(currentMonth, 1))}
-                        aria-label={viewMode === 'year' ? 'Año anterior' : 'Mes anterior'}
-                        className="p-2 hover:bg-slate-700 rounded-lg text-slate-400 hover:text-white"
-                    >
-                        <ChevronLeft size={20} />
-                    </button>
-                    <div className="text-center flex flex-col items-center">
-                        <button
-                            onClick={() => setCurrentMonth(new Date())}
-                            className="font-bold capitalize text-lg hover:text-emerald-400 transition-colors flex items-center gap-2"
-                        >
-                            {viewMode === 'year' ? format(currentMonth, 'yyyy') : format(currentMonth, 'MMMM yyyy', { locale: es })}
-                            {!isSameMonth(currentMonth, new Date()) && (
-                                <span className="bg-emerald-500/20 text-emerald-400 text-[10px] px-1.5 py-0.5 rounded-full border border-emerald-500/30">
-                                    Hoy
-                                </span>
-                            )}
-                        </button>
-                        {viewMode === 'month' && (
-                            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-                                <span className="text-[10px] text-slate-400 font-medium">
-                                    Total: {euro.format(totalMonthly)}
-                                </span>
-                                {isMonthSettled && (
-                                    <span className="text-[10px] text-green-400 font-bold bg-green-500/10 px-2 py-0.5 rounded-full border border-green-500/30 flex items-center gap-1">
-                                        <Lock size={10} /> CERRADO
-                                    </span>
-                                )}
-                            </div>
-                        )}
-                        {viewMode === 'year' && (
-                            <p className="mt-1 text-xs text-slate-400">
-                                Media mensual <strong className="ml-1 text-slate-200">{averageMonthlyExpense === null ? '—' : euro.format(averageMonthlyExpense)}</strong>
-                            </p>
-                        )}
-                    </div>
-                    <button
-                        onClick={() => setCurrentMonth(viewMode === 'year' ? addYears(currentMonth, 1) : addMonths(currentMonth, 1))}
-                        aria-label={viewMode === 'year' ? 'Año siguiente' : 'Mes siguiente'}
-                        className="p-2 hover:bg-slate-700 rounded-lg text-slate-400 hover:text-white"
-                    >
-                        <ChevronRight size={20} />
-                    </button>
-                </div>
-            )}
 
             {/* === YEAR OVERVIEW === */}
             {viewMode === 'year' && (
@@ -710,13 +724,13 @@ export default function Expenses() {
                                 onClick={() => { setCurrentMonth(month); setViewMode('month'); }}
                                 disabled={isFut}
                                 className={`
-                                    p-3 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all
-                                    ${isCurrent ? 'bg-emerald-500/20 border-emerald-500 ring-1 ring-emerald-500' : ''}
-                                    ${isPassed ? 'bg-surface border-slate-700 hover:border-emerald-500/50' : ''}
+                                    relative p-3 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all
+                                    ${isCurrent ? 'bg-primary/10 border-primary/60' : ''}
+                                    ${isPassed ? 'bg-surface border-slate-700 hover:border-primary/50' : ''}
                                     ${isFut ? 'opacity-30 border-slate-800 cursor-not-allowed' : ''}
                                 `}
                             >
-                                <span className={`text-xs font-bold uppercase ${isCurrent ? 'text-emerald-400' : 'text-slate-500'}`}>
+                                <span className={`text-xs font-bold uppercase ${isCurrent ? 'text-primary' : 'text-slate-400'}`}>
                                     {format(month, 'MMM', { locale: es })}
                                 </span>
                                 {(!isFut || isCurrent) && (
@@ -736,53 +750,40 @@ export default function Expenses() {
                 <>
                     {/* Tabs */}
                     {activeTab !== 'house' && (
-                        <div className="flex gap-2 p-1 bg-surface border border-slate-700 rounded-xl overflow-x-auto" aria-label="Vistas de gastos">
-                            <button
-                                onClick={() => setActiveTab('expenses')}
-                                className={`shrink-0 sm:flex-1 min-h-[44px] px-3 py-2 text-sm whitespace-nowrap font-bold rounded-lg transition-all ${activeTab === 'expenses' ? 'bg-emerald-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-                            >
-                                Listado ({filteredMonthlyExpenses.length})
+                        <div className="app-subnav expense-views" role="group" aria-label="Vistas de gastos">
+                            <button onClick={() => setActiveTab('expenses')} aria-pressed={activeTab === 'expenses'} aria-label={`Listado (${filteredMonthlyExpenses.length})`}>
+                                <span className="expense-tab-icon"><List size={16} aria-hidden="true" />{filteredMonthlyExpenses.length}</span>
+                                Listado <span className="expense-tab-count">({filteredMonthlyExpenses.length})</span>
                             </button>
-                            <button
-                                onClick={() => setActiveTab('balances')}
-                                className={`shrink-0 sm:flex-1 min-h-[44px] px-3 py-2 text-sm whitespace-nowrap font-bold rounded-lg transition-all ${activeTab === 'balances' ? 'bg-emerald-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-                            >
-                                Saldos {hasPendingBalances && <span aria-label="Importes pendientes" className="ml-1 w-2 h-2 bg-red-500 rounded-full inline-block"></span>}
+                            <button onClick={() => setActiveTab('balances')} aria-pressed={activeTab === 'balances'}>
+                                <span className="expense-tab-icon"><ArrowRightLeft size={16} aria-hidden="true" /></span>
+                                Saldos {hasPendingBalances && <span aria-label="Importes pendientes" className="expense-pending" />}
                             </button>
-                            <button onClick={() => setActiveTab('bank')} className={`shrink-0 sm:flex-1 min-h-[44px] px-3 py-2 text-sm whitespace-nowrap font-bold rounded-lg transition-all ${activeTab === 'bank' ? 'bg-emerald-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}>
-                                Cuenta común ({monthlyBankExpenses.length})
+                            <button onClick={() => setActiveTab('bank')} aria-pressed={activeTab === 'bank'} aria-label={`Cuenta común (${monthlyBankExpenses.length})`}>
+                                <span className="expense-tab-icon"><Landmark size={16} aria-hidden="true" />{monthlyBankExpenses.length}</span>
+                                <span className="expense-tab-count">Cuenta común ({monthlyBankExpenses.length})</span>
+                                <span className="expense-tab-short">Común</span>
                             </button>
-                            <button
-                                onClick={() => setActiveTab('charts')}
-                                className={`shrink-0 sm:flex-1 min-h-[44px] px-3 py-2 text-sm whitespace-nowrap font-bold rounded-lg transition-all ${activeTab === 'charts' ? 'bg-emerald-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-                            >
+                            <button onClick={() => setActiveTab('charts')} aria-pressed={activeTab === 'charts'}>
+                                <span className="expense-tab-icon"><PieChartIcon size={16} aria-hidden="true" /></span>
                                 Gráficos
                             </button>
-                            <button
-                                onClick={() => setActiveTab('recurring')}
-                                aria-label="Gastos recurrentes"
-                                title="Gastos recurrentes"
-                                className={`shrink-0 sm:flex-1 min-h-[44px] px-3 py-2 text-sm whitespace-nowrap font-bold rounded-lg transition-all flex items-center justify-center gap-1 ${activeTab === 'recurring' ? 'bg-violet-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-                            >
-                                <Repeat size={14} /> {recurringExpenses.length > 0 && <span className="text-[10px]">({recurringExpenses.length})</span>}
+                            <button onClick={() => setActiveTab('recurring')} aria-label="Gastos recurrentes"
+                                title="Gastos recurrentes" aria-pressed={activeTab === 'recurring'}>
+                                <span className="expense-tab-icon"><Repeat size={16} aria-hidden="true" />{recurringExpenses.length || null}</span>
+                                Recurrentes {recurringExpenses.length > 0 && <span className="expense-tab-count">({recurringExpenses.length})</span>}
                             </button>
                         </div>
                     )}
 
                     {/* --- ADD/EDIT EXPENSE MODAL --- */}
                     {showAdd && (
-                        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4">
-                            <form onSubmit={handleSubmit} className="bg-surface w-full max-w-md rounded-t-2xl sm:rounded-2xl flex flex-col shadow-2xl animate-in slide-in-from-bottom-10 max-h-[90vh] overflow-y-auto">
-                                <div className="p-4 border-b border-slate-700 flex justify-between items-center bg-slate-900/50 rounded-t-2xl">
-                                    <h3 className="font-bold text-lg text-emerald-400">
-                                        {editingId ? 'Editar Gasto' : 'Nuevo Gasto'}
-                                    </h3>
-                                    <button disabled={formBusy} type="button" onClick={() => setShowAdd(false)} className="p-2 bg-slate-800 rounded-full"><X size={20} /></button>
-                                </div>
-
-                                <fieldset disabled={formBusy} className="p-4 space-y-4 pb-12">
+                        <AppDialog title={editingId ? 'Editar Gasto' : 'Nuevo Gasto'} className="sm:max-w-md"
+                            closeLabel="Cerrar gasto" busy={formBusy} onClose={() => setShowAdd(false)}>
+                            <form onSubmit={handleSubmit}>
+                                <fieldset disabled={formBusy} className="min-w-0 space-y-3">
                                     {/* Amount & Title */}
-                                    <div className="flex gap-4">
+                                    <div className="expense-editor-fields flex gap-4">
                                         <div className="flex-1">
                                             <label className="block text-xs font-medium text-slate-400 mb-1">Concepto *</label>
                                             <input
@@ -872,7 +873,7 @@ export default function Expenses() {
                                             {isRecurring && (
                                                 <div className="bg-violet-500/5 border border-violet-500/20 rounded-xl p-4 space-y-3 animate-in slide-in-from-top-2">
                                                     <p className="text-xs text-violet-300/70">Este gasto se generará automáticamente cada mes dentro del rango que establezcas.</p>
-                                                    <div className="grid grid-cols-2 gap-3">
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                                         <div>
                                                             <label className="block text-xs font-medium text-slate-400 mb-1">Desde *</label>
                                                             <input
@@ -901,17 +902,12 @@ export default function Expenses() {
                                     <button
                                         type="submit"
                                         disabled={formBusy || (chargeTo !== 'common' && splitMode === 'custom' && !isValidCustom)}
-                                        className={`w-full font-bold py-3 rounded-xl transition-all shadow-lg ${formBusy || (chargeTo !== 'common' && splitMode === 'custom' && !isValidCustom)
-                                            ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
-                                            : isRecurring
-                                                ? 'bg-violet-500 text-white hover:bg-violet-600 shadow-violet-500/20'
-                                                : 'bg-emerald-500 text-white hover:bg-emerald-600 shadow-emerald-500/20'
-                                            }`}
+                                        className="app-action w-full"
                                     >
                                         {formBusy ? 'Guardando…' : editingId ? 'Guardar Cambios' : isRecurring ? '🔄 Crear Gasto Recurrente' : 'Guardar Gasto'}
                                     </button>
 
-                                    {formError && <p role="alert" className="text-rose-300 text-sm">{formError}</p>}
+                                    {formError && <p role="alert" className="app-alert-banner">{formError}</p>}
                                     {editingId && (
                                         <button disabled={formBusy}
                                             type="button"
@@ -923,37 +919,42 @@ export default function Expenses() {
                                     )}
                                 </fieldset>
                             </form>
-                        </div>
+                        </AppDialog>
                     )}
 
-                    {activeTab === 'bank' && <BankImports key={`${household?.id}-${user?.uid}`} householdId={household?.id} userId={user?.uid} categories={categories} reports={bankReports} loading={bankLoading} loadError={bankError} month={format(currentMonth, 'yyyy-MM')} onSelectMonth={setCurrentMonth} />}
+                    {activeTab === 'bank' && <Suspense fallback={<p role="status" className="app-empty">Cargando movimientos…</p>}>
+                        <BankImports key={`${household?.id}-${user?.uid}`} householdId={household?.id} userId={user?.uid} categories={categories}
+                            reports={bankReports} loading={bankLoading} loadError={bankError} month={selectedMonth} onSelectMonth={setCurrentMonth} />
+                    </Suspense>}
 
                     {/* === LIST VIEW === */}
                     {activeTab === 'expenses' && (
-                        <div className="space-y-4 animate-in slide-in-from-right-4">
+                        <div className="expense-list animate-in">
                             {/* Individual Summary Row (Filters) */}
                             {monthlyExpenses.length > 0 && (
-                                <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
+                                <div className="expense-filters" role="group" aria-label="Filtrar gastos">
                                     <button
+                                        type="button"
                                         onClick={() => setSelectedPersons([])}
-                                        className={`border rounded-xl p-2 px-3 flex items-center gap-2 shrink-0 transition-all ${selectedPersons.length === 0 ? 'bg-emerald-500/20 border-emerald-500 text-white' : 'bg-surface border-slate-700 text-slate-400 hover:border-slate-500'}`}
+                                        aria-pressed={selectedPersons.length === 0}
+                                        className="app-control shrink-0"
                                     >
-                                        <div className="flex flex-col items-center">
-                                            <span className="text-[10px] font-bold uppercase leading-none">Solo Común</span>
-                                        </div>
+                                        Solo común
                                     </button>
                                     {individualPaid.map(p => {
                                         const isSelected = selectedPersons.includes(p.uid);
                                         return (
                                             <button
+                                                type="button"
                                                 key={p.uid}
                                                 onClick={() => togglePersonFilter(p.uid)}
-                                                className={`border rounded-xl p-2 px-3 flex items-center gap-2 shrink-0 transition-all ${isSelected ? 'bg-emerald-500/20 border-emerald-500 shadow-sm' : 'bg-surface border-slate-700 hover:border-slate-500 opacity-60 grayscale'}`}
+                                                aria-pressed={isSelected}
+                                                className="app-control shrink-0"
                                             >
                                                 <Avatar url={p.member?.photoURL} name={p.member?.displayName} size="xs" />
                                                 <div className="flex flex-col items-start">
-                                                    <span className={`text-[10px] font-bold uppercase leading-none ${isSelected ? 'text-emerald-400' : 'text-slate-500'}`}>{p.member?.displayName?.split(' ')[0]}</span>
-                                                    <span className={`text-sm font-bold leading-none mt-1 ${isSelected ? 'text-white' : 'text-slate-400'}`}>{p.amount.toFixed(2)}€</span>
+                                                    <span className="text-xs leading-none">{p.member?.displayName?.split(' ')[0]}</span>
+                                                    <span className="text-sm font-bold leading-none mt-1 tabular-nums text-[color:var(--app-text)]">{formatMoney(p.amount)}</span>
                                                 </div>
                                             </button>
                                         );
@@ -962,645 +963,375 @@ export default function Expenses() {
                             )}
 
                             {filteredMonthlyExpenses.length === 0 ? (
-                                <div className="text-center py-20 opacity-50 space-y-4">
-                                    <div className="bg-slate-800 w-20 h-20 rounded-full flex items-center justify-center mx-auto text-slate-600">
-                                        <Calendar size={40} />
-                                    </div>
-                                    <p>No hay gastos para mostrar.</p>
-                                </div>
+                                <p className="app-empty">No hay gastos para mostrar.</p>
                             ) : (
-                                expenseList.map(exp => {
-                                    const payer = householdMembers.find(m => m.id === exp.payerId);
-                                    const isSettlement = exp.category === 'settlement';
-
-                                    const splitCount = (exp.splitAmong && exp.splitAmong.length > 0) ? exp.splitAmong.length : householdMembers.length;
-                                    const isIndividual = splitCount === 1;
-
-                                    return (
-                                        <div
-                                            key={exp.id}
-                                            onClick={() => handleEdit(exp)}
-                                            className={`relative p-4 rounded-xl border flex justify-between items-center shadow-sm cursor-pointer active:scale-[0.98] transition-transform pb-6 ${isSettlement
-                                                ? 'bg-emerald-500/10 border-emerald-500/30'
-                                                : 'bg-surface border-slate-700 hover:border-slate-500'
-                                                }`}
-                                        >
-                                            <div className="flex items-center gap-3">
-                                                <div className={`relative p-3 rounded-xl ${exp.category === 'groceries' ? 'bg-orange-500/10 text-orange-400' :
-                                                    exp.category === 'dining' ? 'bg-blue-500/10 text-blue-400' :
-                                                        exp.category === 'transport' ? 'bg-violet-500/10 text-violet-400' :
-                                                            exp.category === 'home' ? 'bg-amber-500/10 text-amber-400' :
-                                                                exp.category === 'settlement' ? 'bg-emerald-500 text-white' :
-                                                                    'bg-slate-700/50 text-slate-300'
-                                                    }`}>
-                                                    {exp.category === 'settlement' ? <ArrowRightLeft size={16} /> :
-                                                        categories.find(c => c.id === exp.category)?.icon || '📦'}
-
-
-                                                </div>
-                                                <div>
-                                                    <h4 className={`font-bold text-base ${isSettlement ? 'text-emerald-400' : ''}`}>{exp.title}</h4>
-                                                    <div className="text-xs text-slate-400 flex flex-wrap gap-1 items-center mt-1">
-                                                        <span>{format(parseISO(exp.date), 'd MMM', { locale: es })}</span>
-                                                        <span>•</span>
-                                                        <span>Pagó {payer ? payer.displayName?.split(' ')[0] : '???'}</span>
-                                                        {isCommonExpense(exp) && <span className="text-sky-300">· A cargo de la CM</span>}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <div className={`${isSettlement ? 'text-emerald-400' : 'text-slate-200'} font-bold text-lg`}>
-                                                {exp.amount.toFixed(2)}€
-                                            </div>
-
-                                            {!isSettlement && (
-                                                <div className="absolute bottom-2 right-2 flex items-center gap-1">
-                                                    {exp.recurringId && (
-                                                        <div className="p-1.5 rounded-full bg-violet-500/10 text-violet-400 border border-violet-500/20" title="Gasto Recurrente">
-                                                            <Repeat size={12} strokeWidth={2.5} />
-                                                        </div>
-                                                    )}
-                                                    <div className={`p-1.5 rounded-full ${isIndividual ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20' : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'}`} title={isIndividual ? "Gasto Individual" : "Gasto Compartido"}>
-                                                        {isIndividual ? <User size={12} strokeWidth={2.5} /> : <Users size={12} strokeWidth={2.5} />}
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-                                    )
-                                })
+                                <ExpenseEntries expenses={filteredMonthlyExpenses} membersById={membersById}
+                                    categoriesById={categoriesById} memberCount={householdMembers.length} onEdit={handleEdit} />
                             )}
                         </div>
                     )}
 
-                    {/* === CHARTS VIEW === */}
                     {activeTab === 'charts' && (
-                        <div className="space-y-4 animate-in slide-in-from-bottom-4">
-                            {chartData.length === 0 ? (
-                                <div className="text-center py-20 opacity-50 space-y-4">
-                                    <div className="bg-slate-800 w-20 h-20 rounded-full flex items-center justify-center mx-auto text-slate-600">
-                                        <PieChartIcon size={40} />
-                                    </div>
-                                    <p>No hay datos suficientes para gráficos.</p>
-                                </div>
-                            ) : (
-                                <div className="space-y-6">
-                                    {/* Categories Chart */}
-                                    <div className="bg-surface p-6 rounded-2xl border border-slate-700 flex flex-col items-center">
-                                        <h3 className="font-bold text-lg text-slate-200 w-full mb-4 flex items-center gap-2">
-                                            <Grid size={20} className="text-emerald-500" /> Gasto por Categorías
-                                        </h3>
-                                        <div className="w-full h-64 mb-4">
-                                            <ResponsiveContainer width="100%" height="100%">
-                                                <PieChart>
-                                                    <Pie
-                                                        data={chartData}
-                                                        cx="50%"
-                                                        cy="50%"
-                                                        innerRadius={55}
-                                                        outerRadius={80}
-                                                        paddingAngle={3}
-                                                        dataKey="value"
-                                                        label={({ name, percent }) => `${(percent * 100).toFixed(0)}%`}
-                                                        labelLine={true}
-                                                    >
-                                                        {chartData.map((entry, index) => (
-                                                            <Cell key={`cell-${index}`} fill={entry.color} stroke="rgba(0,0,0,0)" />
-                                                        ))}
-                                                    </Pie>
-                                                    <RechartsTooltip
-                                                        formatter={(value, name, props) => [
-                                                            `${value.toFixed(2)}€ (${((value / totalMonthly) * 100).toFixed(1)}%)`,
-                                                            name
-                                                        ]}
-                                                        contentStyle={{ backgroundColor: '#1e293b', borderColor: '#334155', borderRadius: '12px', color: '#fff' }}
-                                                        itemStyle={{ color: '#fff' }}
-                                                    />
-                                                </PieChart>
-                                            </ResponsiveContainer>
-                                        </div>
-
-                                        <div className="w-full space-y-3">
-                                            {chartData.map((d, i) => (
-                                                <div key={i} className="flex justify-between items-center p-2 rounded-lg hover:bg-slate-800/50 transition-colors">
-                                                    <div className="flex items-center gap-3">
-                                                        <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: d.color }}></div>
-                                                        <span className="text-xl">{d.icon}</span>
-                                                        <span className="text-sm font-medium text-slate-300">{d.name}</span>
-                                                    </div>
-                                                    <div className="flex flex-col items-end">
-                                                        <span className="font-bold text-white">{d.value.toFixed(2)}€</span>
-                                                        <span className="text-[10px] text-slate-500">{((d.value / totalMonthly) * 100).toFixed(0)}%</span>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                            <div className="border-t border-slate-700 mt-4 pt-2 flex justify-between items-center font-bold text-lg px-2 text-white">
-                                                <span>Total Hogar</span>
-                                                <span>{totalMonthly.toFixed(2)}€</span>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Individual Chart */}
-                                    <div className="bg-surface p-6 rounded-2xl border border-slate-700 flex flex-col items-center">
-                                        <h3 className="font-bold text-lg text-slate-200 w-full mb-4 flex items-center gap-2">
-                                            <User size={20} className="text-emerald-500" /> Gasto por Persona
-                                        </h3>
-                                        <div className="w-full h-64 mb-4">
-                                            <ResponsiveContainer width="100%" height="100%">
-                                                <PieChart>
-                                                    <Pie
-                                                        data={individualChartData}
-                                                        cx="50%"
-                                                        cy="50%"
-                                                        innerRadius={55}
-                                                        outerRadius={80}
-                                                        paddingAngle={3}
-                                                        dataKey="value"
-                                                        label={({ name, percent }) => `${(percent * 100).toFixed(0)}%`}
-                                                        labelLine={true}
-                                                    >
-                                                        {individualChartData.map((entry, index) => (
-                                                            <Cell key={`cell-${index}`} fill={entry.color} stroke="rgba(0,0,0,0)" />
-                                                        ))}
-                                                    </Pie>
-                                                    <RechartsTooltip
-                                                        formatter={(value, name, props) => [
-                                                            `${value.toFixed(2)}€ (${((value / totalMonthly) * 100).toFixed(1)}%)`,
-                                                            name
-                                                        ]}
-                                                        contentStyle={{ backgroundColor: '#1e293b', borderColor: '#334155', borderRadius: '12px', color: '#fff' }}
-                                                        itemStyle={{ color: '#fff' }}
-                                                    />
-                                                </PieChart>
-                                            </ResponsiveContainer>
-                                        </div>
-
-                                        <div className="w-full space-y-3">
-                                            {individualPaid.filter(p => p.amount > 0).map((p, i) => {
-                                                const color = ['#10B981', '#3B82F6', '#F59E0B', '#F97316', '#8B5CF6', '#EC4899'][i % 6];
-                                                return (
-                                                    <div key={p.uid} className="flex justify-between items-center p-2 rounded-lg hover:bg-slate-800/50 transition-colors">
-                                                        <div className="flex items-center gap-3">
-                                                            <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }}></div>
-                                                            <Avatar url={p.member?.photoURL} name={p.member?.displayName} size="xs" />
-                                                            <span className="text-sm font-medium text-slate-300">{p.member?.displayName?.split(' ')[0]}</span>
-                                                        </div>
-                                                        <div className="flex flex-col items-end">
-                                                            <span className="font-bold text-white">{p.amount.toFixed(2)}€</span>
-                                                            <span className="text-[10px] text-slate-500">{((p.amount / totalMonthly) * 100).toFixed(0)}%</span>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                            {monthlyBankExpenses.length > 0 && <div className="flex justify-between items-center p-2 rounded-lg text-sm">
-                                                <span className="flex items-center gap-3 text-slate-300"><span className="w-2 h-2 rounded-full bg-cyan-500" />Cuenta común</span>
-                                                <strong>{monthlyBankExpenses.reduce((sum, entry) => sum + entry.amount, 0).toFixed(2)}€</strong>
-                                            </div>}
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
+                        chartData.length ? (
+                            <div key={selectedMonth} className="expense-charts grid gap-3 md:grid-cols-2">
+                                <ExpenseChart title="Gasto por categorías" icon={Grid} data={chartData} total={totalMonthly} />
+                                <ExpenseChart title="Gasto por persona" icon={User} data={individualChartData} total={totalMonthly} />
+                            </div>
+                        ) : <p className="app-empty">No hay datos suficientes para gráficos.</p>
                     )}
 
                     {/* === HOUSE STATISTICS VIEW === */}
                     {activeTab === 'house' && (
-                        <div className="space-y-6 animate-in slide-in-from-right-4">
-                            <div className="bg-surface p-6 rounded-2xl border border-slate-700 space-y-6 shadow-xl relative">
-                                <div className="flex items-center justify-between gap-4 transition-all">
-                                    <div className="flex items-center gap-3 flex-1 min-w-0">
-                                        <h2 className="text-xl font-bold text-slate-200 truncate sm:whitespace-normal">
-                                            Estadísticas de la Casa <span className="text-slate-500 font-medium font-mono text-sm">({statsTitle})</span>
-                                        </h2>
-                                        <div className="h-px flex-1 bg-slate-800 hidden md:block"></div>
-                                    </div>
-                                    <button
-                                        onClick={() => setShowHouseSettings(true)}
-                                        className="shrink-0 p-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-slate-400 hover:text-white transition-all border border-slate-700 shadow-lg active:scale-95"
-                                        title="Configurar Categorías"
-                                    >
-                                        <Settings size={20} />
-                                    </button>
+                        <div className="animate-in slide-in-from-right-4">
+                            <section className="app-panel expense-statistics" aria-label="Estadísticas de la Casa">
+                                <div className="expense-statistics-heading">
+                                    <h2>Estadísticas de la casa</h2>
+                                    {!!yearUtilityData.length && <strong>{formatMoney(statsSummary.absoluteTotal)}</strong>}
                                 </div>
-
-                                {statsCategories.length === 0 ? (
-                                    <div className="text-center py-10 opacity-50 space-y-4">
-                                        <div className="bg-slate-800 w-16 h-16 rounded-full flex items-center justify-center mx-auto text-slate-600">
-                                            <Settings size={32} />
-                                        </div>
-                                        <p className="text-sm">No has seleccionado categorías para visualizar.<br />Pulsa el icono de engranaje para configurar.</p>
-                                    </div>
+                                {!yearUtilityData.length ? (
+                                    <p className="app-alert-banner" role="alert">Revisa las fechas del periodo.</p>
+                                ) : !yearUtilityData.some(month => month.absoluteTotal) ? (
+                                    <p className="app-empty">Sin gastos en este periodo.</p>
                                 ) : (
                                     <>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                                        {statsCategories.length > 0 && <dl className="expense-stats-key">
                                             {statsCategories.map(cat => (
-                                                <div key={cat.id} className="bg-slate-900/50 p-4 rounded-2xl border border-slate-800 flex items-center gap-4">
-                                                    <div className="p-3 rounded-xl flex items-center justify-center text-2xl" style={{ backgroundColor: `${cat.color}20` }}>
-                                                        <span>{cat.icon}</span>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-xs text-slate-400 font-bold uppercase tracking-wider">{cat.name}</p>
-                                                        <p className="text-xl font-black text-white">{(yearlyUtilityTotals[cat.id] || 0).toFixed(2)}€</p>
-                                                    </div>
+                                                <div key={cat.id}>
+                                                    <dt><span className="expense-swatch" style={{ backgroundColor: cat.color }} />{cat.name}</dt>
+                                                    <dd>{formatMoney(statsSummary[cat.id])}
+                                                        {statsSummary.absoluteTotal > 0 && <small>{formatShare(statsSummary[cat.id] / statsSummary.absoluteTotal)}</small>}
+                                                    </dd>
                                                 </div>
                                             ))}
-                                        </div>
-
-                                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                                            <div className="space-y-3">
-                                                <h3 className="text-sm font-bold text-slate-400 uppercase flex items-center gap-2">
-                                                    <BarChart2 size={16} /> Evolución por Categoría
-                                                </h3>
-                                                <div className="h-[400px] w-full bg-slate-900/30 p-3 rounded-xl border border-slate-800">
-                                                    <ResponsiveContainer width="100%" height="100%">
-                                                        <BarChart data={yearUtilityData} margin={{ top: 10, right: 5, left: -25, bottom: 5 }}>
-                                                            <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
-                                                            <XAxis dataKey="name" fontSize={11} axisLine={false} tickLine={false} />
-                                                            <YAxis fontSize={11} axisLine={false} tickLine={false} />
-                                                            <RechartsTooltip
-                                                                cursor={{ fill: '#334155', opacity: 0.4 }}
-                                                                formatter={(value, name) => [`${value.toFixed(2)}€`, name]}
-                                                                labelStyle={{ color: '#94a3b8', marginBottom: '0.5rem' }}
-                                                                contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: '12px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)' }}
-                                                            />
-                                                            <Legend
-                                                                verticalAlign="top"
-                                                                height={50}
-                                                                iconType="circle"
-                                                                wrapperStyle={{ paddingBottom: '20px', fontSize: '12px', fontWeight: 'bold' }}
-                                                            />
-                                                            <Brush
-                                                                dataKey="name"
-                                                                height={30}
-                                                                stroke="#10b981"
-                                                                fill="#1e293b"
-                                                                tickFormatter={() => ''}
-                                                            />
-                                                            {statsCategories.map((cat, idx) => (
-                                                                <Bar
-                                                                    key={cat.id}
-                                                                    dataKey={cat.id}
-                                                                    name={cat.name}
-                                                                    fill={cat.color}
-                                                                    radius={[4, 4, 0, 0]}
-                                                                />
-                                                            ))}
-                                                        </BarChart>
-                                                    </ResponsiveContainer>
-                                                </div>
-                                            </div>
-
-                                            <div className="space-y-3">
-                                                <h3 className="text-sm font-bold text-slate-400 uppercase flex items-center gap-2">
-                                                    <TrendingUp size={16} /> Gasto Total (Periodo)
-                                                </h3>
-                                                <div className="h-[400px] w-full bg-slate-900/30 p-3 rounded-xl border border-slate-800">
-                                                    <ResponsiveContainer width="100%" height="100%">
-                                                        <BarChart data={yearUtilityData} margin={{ top: 10, right: 5, left: -25, bottom: 5 }}>
-                                                            <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
-                                                            <XAxis dataKey="name" fontSize={10} axisLine={false} tickLine={false} />
-                                                            <YAxis fontSize={10} axisLine={false} tickLine={false} />
-                                                            <RechartsTooltip
-                                                                cursor={{ fill: '#334155', opacity: 0.4 }}
-                                                                formatter={(value) => [`${value.toFixed(2)}€`, '']}
-                                                                contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '8px' }}
-                                                            />
-                                                            <Brush
-                                                                dataKey="name"
-                                                                height={30}
-                                                                stroke="#8b5cf6"
-                                                                fill="#1e293b"
-                                                                tickFormatter={() => ''}
-                                                            />
-                                                            <Bar dataKey="absoluteTotal" name="Gasto Real Mensual" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
-                                                        </BarChart>
-                                                    </ResponsiveContainer>
-                                                </div>
-                                            </div>
-                                        </div>
+                                        </dl>}
+                                        <Suspense fallback={<p role="status" className="app-empty">Cargando gráficos…</p>}>
+                                            <HouseExpenseCharts months={yearUtilityData} categories={statsCategories} />
+                                        </Suspense>
                                     </>
                                 )}
-                            </div>
+                            </section>
 
                             {/* HOUSE SETTINGS MODAL */}
                             {showHouseSettings && (
-                                <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-                                    <div className="bg-surface w-full max-w-md rounded-2xl flex flex-col shadow-2xl animate-in zoom-in-95 max-h-[90vh] overflow-y-auto">
-                                        <div className="p-4 border-b border-slate-700 flex justify-between items-center bg-slate-900/50 rounded-t-2xl sticky top-0 z-10">
-                                            <h3 className="font-bold text-lg text-emerald-400">Configurar Estadísticas</h3>
-                                            <button onClick={() => setShowHouseSettings(false)} className="p-2 bg-slate-800 rounded-full"><X size={20} /></button>
+                                <AppDialog title="Configurar Estadísticas" className="sm:max-w-md"
+                                    closeLabel="Cerrar estadísticas" onClose={() => setShowHouseSettings(false)}
+                                    footer={<button onClick={() => setShowHouseSettings(false)} className="app-action w-full">Confirmar Cambios</button>}
+                                >
+                                    <div className="space-y-8">
+                                        {/* Period Selection */}
+                                        <div className="space-y-4">
+                                            <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                                                <Calendar size={14} /> Periodo de Visualización
+                                            </h4>
+                                            <div className="bg-slate-900 p-1 rounded-xl flex">
+                                                <button
+                                                    onClick={() => updateHouseStatsPeriod({ mode: 'calendar' })}
+                                                    className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${household?.houseStatsPeriod?.mode !== 'custom' ? 'bg-slate-700 text-white shadow' : 'text-slate-500 hover:text-white'}`}
+                                                >
+                                                    Año Natural
+                                                </button>
+                                                <button
+                                                    onClick={() => updateHouseStatsPeriod({
+                                                        mode: 'custom',
+                                                        start: household?.houseStatsPeriod?.start || format(startOfYear(new Date()), 'yyyy-MM'),
+                                                        end: household?.houseStatsPeriod?.end || format(endOfYear(new Date()), 'yyyy-MM')
+                                                    })}
+                                                    className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${household?.houseStatsPeriod?.mode === 'custom' ? 'bg-slate-700 text-white shadow' : 'text-slate-500 hover:text-white'}`}
+                                                >
+                                                    Rango Personalizado
+                                                </button>
+                                            </div>
+
+                                            {household?.houseStatsPeriod?.mode === 'custom' && (
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 animate-in fade-in slide-in-from-top-2">
+                                                    <div className="space-y-1">
+                                                        <label className="text-[10px] font-bold text-slate-500 uppercase ml-1">Desde</label>
+                                                        <input
+                                                            type="month"
+                                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs outline-none focus:border-emerald-500"
+                                                            value={household?.houseStatsPeriod?.start || ''}
+                                                            onChange={(e) => updateHouseStatsPeriod({ ...household.houseStatsPeriod, start: e.target.value })}
+                                                        />
+                                                    </div>
+                                                    <div className="space-y-1">
+                                                        <label className="text-[10px] font-bold text-slate-500 uppercase ml-1">Hasta</label>
+                                                        <input
+                                                            type="month"
+                                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs outline-none focus:border-emerald-500"
+                                                            value={household?.houseStatsPeriod?.end || ''}
+                                                            onChange={(e) => updateHouseStatsPeriod({ ...household.houseStatsPeriod, end: e.target.value })}
+                                                        />
+                                                    </div>
+                                                </div>
+                                            )}
                                         </div>
 
-                                        <div className="p-6 space-y-8">
-                                            {/* Period Selection */}
-                                            <div className="space-y-4">
-                                                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2">
-                                                    <Calendar size={14} /> Periodo de Visualización
-                                                </h4>
-                                                <div className="bg-slate-900 p-1 rounded-xl flex">
-                                                    <button
-                                                        onClick={() => updateHouseStatsPeriod({ mode: 'calendar' })}
-                                                        className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${household?.houseStatsPeriod?.mode !== 'custom' ? 'bg-slate-700 text-white shadow' : 'text-slate-500 hover:text-white'}`}
-                                                    >
-                                                        Año Natural
-                                                    </button>
-                                                    <button
-                                                        onClick={() => updateHouseStatsPeriod({
-                                                            mode: 'custom',
-                                                            start: household?.houseStatsPeriod?.start || format(startOfYear(new Date()), 'yyyy-MM'),
-                                                            end: household?.houseStatsPeriod?.end || format(endOfYear(new Date()), 'yyyy-MM')
-                                                        })}
-                                                        className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${household?.houseStatsPeriod?.mode === 'custom' ? 'bg-slate-700 text-white shadow' : 'text-slate-500 hover:text-white'}`}
-                                                    >
-                                                        Rango Personalizado
-                                                    </button>
-                                                </div>
-
-                                                {household?.houseStatsPeriod?.mode === 'custom' && (
-                                                    <div className="grid grid-cols-2 gap-3 animate-in fade-in slide-in-from-top-2">
-                                                        <div className="space-y-1">
-                                                            <label className="text-[10px] font-bold text-slate-500 uppercase ml-1">Desde</label>
-                                                            <input
-                                                                type="month"
-                                                                className="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs outline-none focus:border-emerald-500"
-                                                                value={household?.houseStatsPeriod?.start || ''}
-                                                                onChange={(e) => updateHouseStatsPeriod({ ...household.houseStatsPeriod, start: e.target.value })}
-                                                            />
-                                                        </div>
-                                                        <div className="space-y-1">
-                                                            <label className="text-[10px] font-bold text-slate-500 uppercase ml-1">Hasta</label>
-                                                            <input
-                                                                type="month"
-                                                                className="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs outline-none focus:border-emerald-500"
-                                                                value={household?.houseStatsPeriod?.end || ''}
-                                                                onChange={(e) => updateHouseStatsPeriod({ ...household.houseStatsPeriod, end: e.target.value })}
-                                                            />
-                                                        </div>
-                                                    </div>
-                                                )}
+                                        {/* Persons Selection */}
+                                        <div className="space-y-4">
+                                            <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                                                <Users size={14} /> Filtro por Personas
+                                            </h4>
+                                            <p className="text-xs text-slate-500">
+                                                Si no seleccionas ninguna, se verán los gastos de todos.
+                                            </p>
+                                            <div className="flex flex-wrap gap-2">
+                                                {householdMembers.map(member => {
+                                                    const isSelected = (household?.houseStatsPersons || []).includes(member.id);
+                                                    return (
+                                                        <button
+                                                            key={member.id}
+                                                            onClick={() => {
+                                                                const current = household?.houseStatsPersons || [];
+                                                                if (isSelected) {
+                                                                    updateHouseStatsPersons(current.filter(id => id !== member.id));
+                                                                } else {
+                                                                    updateHouseStatsPersons([...current, member.id]);
+                                                                }
+                                                            }}
+                                                            className={`flex items-center gap-2 px-3 py-2 rounded-xl border transition-all text-sm font-bold ${isSelected ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400' : 'bg-slate-900 border-slate-700 text-slate-500 hover:border-slate-500'}`}
+                                                        >
+                                                            <Avatar url={member.photoURL} name={member.displayName} size="xs" />
+                                                            {member.displayName?.split(' ')[0]}
+                                                        </button>
+                                                    );
+                                                })}
                                             </div>
+                                        </div>
 
-                                            {/* Persons Selection */}
-                                            <div className="space-y-4">
-                                                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2">
-                                                    <Users size={14} /> Filtro por Personas
-                                                </h4>
-                                                <p className="text-xs text-slate-500">
-                                                    Si no seleccionas ninguna, se verán los gastos de todos.
-                                                </p>
-                                                <div className="flex flex-wrap gap-2">
-                                                    {householdMembers.map(member => {
-                                                        const isSelected = (household?.houseStatsPersons || []).includes(member.id);
-                                                        return (
-                                                            <button
-                                                                key={member.id}
-                                                                onClick={() => {
-                                                                    const current = household?.houseStatsPersons || [];
-                                                                    if (isSelected) {
-                                                                        updateHouseStatsPersons(current.filter(id => id !== member.id));
-                                                                    } else {
-                                                                        updateHouseStatsPersons([...current, member.id]);
-                                                                    }
-                                                                }}
-                                                                className={`flex items-center gap-2 px-3 py-2 rounded-xl border transition-all text-sm font-bold ${isSelected ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400' : 'bg-slate-900 border-slate-700 text-slate-500 hover:border-slate-500'}`}
-                                                            >
-                                                                <Avatar url={member.photoURL} name={member.displayName} size="xs" />
-                                                                {member.displayName?.split(' ')[0]}
-                                                            </button>
-                                                        );
-                                                    })}
-                                                </div>
-                                            </div>
+                                        {/* Categories Selection & Management */}
+                                        <div className="space-y-4">
+                                            <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                                                <Grid size={14} /> Gestión de Categorías
+                                            </h4>
 
-                                            {/* Categories Selection & Management */}
-                                            <div className="space-y-4">
-                                                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2">
-                                                    <Grid size={14} /> Gestión de Categorías
-                                                </h4>
+                                            <div className="space-y-3">
+                                                {categories.filter(c => c.id !== 'settlement').map((cat, index) => {
+                                                    const isChecked = statsCategoryIds.includes(cat.id);
+                                                    const customColor = household?.houseStatsCategoryColors?.[cat.id] || cat.color;
 
-                                                <div className="space-y-3">
-                                                    {categories.filter(c => c.id !== 'settlement').map((cat, index) => {
-                                                        const isChecked = statsCategoryIds.includes(cat.id);
-                                                        const customColor = household?.houseStatsCategoryColors?.[cat.id] || cat.color;
+                                                    return (
+                                                        <div key={cat.id} className="bg-slate-900/50 rounded-2xl border border-slate-800 p-3 hover:border-slate-700">
+                                                            <div className="expense-category-row">
+                                                                {editingCategoryId === cat.id ? (
+                                                                    <div className="col-span-full min-w-0 flex gap-2">
+                                                                        <input
+                                                                            type="text"
+                                                                            value={editCatIcon}
+                                                                            aria-label="Icono de la categoría"
+                                                                            onChange={(e) => setEditCatIcon(e.target.value)}
+                                                                            className="w-10 h-10 text-center bg-slate-800 border border-slate-700 rounded-xl outline-none focus:border-emerald-500 text-lg"
+                                                                            maxLength={2}
+                                                                        />
+                                                                        <input
+                                                                            type="text"
+                                                                            value={editCatName}
+                                                                            aria-label="Nombre de la categoría"
+                                                                            onChange={(e) => setEditCatName(e.target.value)}
+                                                                            className="flex-1 min-w-0 px-3 bg-slate-800 border border-slate-700 rounded-xl text-sm outline-none focus:border-emerald-500"
+                                                                        />
+                                                                        <button
+                                                                            onClick={() => {
+                                                                                const newCategories = categories.map(c =>
+                                                                                    c.id === cat.id ? { ...c, name: editCatName, icon: editCatIcon } : c
+                                                                                );
+                                                                                updateAllExpenseCategories(newCategories);
+                                                                                setEditingCategoryId(null);
+                                                                            }}
+                                                                            aria-label="Guardar categoría"
+                                                                            className="p-2 bg-emerald-500 text-white rounded-xl hover:bg-emerald-600 shadow-lg shadow-emerald-500/20"
+                                                                        >
+                                                                            <Check size={18} />
+                                                                        </button>
+                                                                        <button
+                                                                            onClick={() => setEditingCategoryId(null)}
+                                                                            aria-label="Cancelar edición"
+                                                                            className="p-2 bg-slate-700 text-slate-400 rounded-xl hover:bg-slate-600"
+                                                                        >
+                                                                            <X size={18} />
+                                                                        </button>
+                                                                    </div>
+                                                                ) : (
+                                                                    <>
+                                                                        {/* Stats Visibility Toggle */}
+                                                                        <button
+                                                                            onClick={() => {
+                                                                                const newList = isChecked
+                                                                                    ? statsCategoryIds.filter(id => id !== cat.id)
+                                                                                    : [...statsCategoryIds, cat.id];
+                                                                                updateHouseStatsCategories(newList);
+                                                                            }}
+                                                                            className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all ${isChecked
+                                                                                ? 'bg-emerald-500 border-emerald-500 text-white'
+                                                                                : 'bg-transparent border-slate-700 text-transparent hover:border-slate-500'
+                                                                                }`}
+                                                                            title={isChecked ? "Incluida en estadísticas" : "No incluida en estadísticas"}
+                                                                            aria-label={`Incluir ${cat.name} en estadísticas`}
+                                                                            aria-pressed={isChecked}
+                                                                        >
+                                                                            <Check size={14} strokeWidth={3} />
+                                                                        </button>
 
-                                                        return (
-                                                            <div key={cat.id} className="bg-slate-900/50 rounded-2xl border border-slate-800 p-3 space-y-3 group transition-all hover:border-slate-700">
-                                                                <div className="flex items-center gap-3">
-                                                                    {editingCategoryId === cat.id ? (
-                                                                        <div className="flex-1 flex gap-2">
-                                                                            <input
-                                                                                type="text"
-                                                                                value={editCatIcon}
-                                                                                onChange={(e) => setEditCatIcon(e.target.value)}
-                                                                                className="w-10 h-10 text-center bg-slate-800 border border-slate-700 rounded-xl outline-none focus:border-emerald-500 text-lg"
-                                                                                maxLength={2}
-                                                                            />
-                                                                            <input
-                                                                                type="text"
-                                                                                value={editCatName}
-                                                                                onChange={(e) => setEditCatName(e.target.value)}
-                                                                                className="flex-1 px-3 bg-slate-800 border border-slate-700 rounded-xl text-sm outline-none focus:border-emerald-500"
-                                                                            />
+                                                                        <span className="text-2xl w-8 text-center">{cat.icon}</span>
+                                                                        <div className="flex-1 min-w-0">
+                                                                            <div className="text-sm font-bold text-slate-200 [overflow-wrap:anywhere]">{cat.name}</div>
+                                                                            <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+                                                                                {isChecked ? 'En Estadísticas' : 'Solo Gastos'}
+                                                                            </div>
+                                                                        </div>
+
+                                                                        <div className="expense-category-actions flex items-center gap-1">
+                                                                            {/* Move Up */}
                                                                             <button
                                                                                 onClick={() => {
+                                                                                    if (index === 0) return;
+                                                                                    const newCats = [...categories];
+                                                                                    [newCats[index - 1], newCats[index]] = [newCats[index], newCats[index - 1]];
+                                                                                    updateAllExpenseCategories(newCats);
+                                                                                }}
+                                                                                disabled={index === 0}
+                                                                                aria-label={`Subir ${cat.name}`}
+                                                                                className="p-1.5 text-slate-500 hover:text-white hover:bg-slate-800 rounded-lg disabled:opacity-30"
+                                                                            >
+                                                                                <ChevronUp size={16} />
+                                                                            </button>
+                                                                            {/* Move Down */}
+                                                                            <button
+                                                                                onClick={() => {
+                                                                                    const filtered = categories.filter(c => c.id !== 'settlement');
+                                                                                    if (index === filtered.length - 1) return;
+                                                                                    const newCats = [...categories];
+                                                                                    const realIdx = categories.findIndex(c => c.id === cat.id);
+                                                                                    const nextIdx = categories.findIndex((c, i) => i > realIdx && c.id !== 'settlement');
+                                                                                    if (nextIdx !== -1) {
+                                                                                        [newCats[realIdx], newCats[nextIdx]] = [newCats[nextIdx], newCats[realIdx]];
+                                                                                        updateAllExpenseCategories(newCats);
+                                                                                    }
+                                                                                }}
+                                                                                disabled={index === categories.filter(c => c.id !== 'settlement').length - 1}
+                                                                                aria-label={`Bajar ${cat.name}`}
+                                                                                className="p-1.5 text-slate-500 hover:text-white hover:bg-slate-800 rounded-lg disabled:opacity-30"
+                                                                            >
+                                                                                <ChevronDown size={16} />
+                                                                            </button>
+
+                                                                            {cat.id !== 'other' && cat.id !== 'settlement' ? (
+                                                                                <>
+                                                                                    <button
+                                                                                        onClick={() => {
+                                                                                            setEditingCategoryId(cat.id);
+                                                                                            setEditCatName(cat.name);
+                                                                                            setEditCatIcon(cat.icon);
+                                                                                        }}
+                                                                                        className="p-1.5 text-slate-500 hover:text-blue-400 hover:bg-slate-800 rounded-lg"
+                                                                                        title="Editar"
+                                                                                    aria-label={`Editar ${cat.name}`}
+                                                                                    >
+                                                                                        <Edit size={16} />
+                                                                                    </button>
+                                                                                    <button
+                                                                                        onClick={() => {
+                                                                                            const firstConfirm = confirm(`¿Estás seguro de que quieres eliminar la categoría "${cat.name}"?`);
+                                                                                            if (firstConfirm) {
+                                                                                                const secondConfirm = confirm(`¡ATENCIÓN! Al borrarla, TODOS los gastos asociados pasarán a la categoría "OTRO". ¿Confirmas que quieres proceder?`);
+                                                                                                if (secondConfirm) {
+                                                                                                    deleteExpenseCategory(cat.id);
+                                                                                                }
+                                                                                            }
+                                                                                        }}
+                                                                                        className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-slate-800 rounded-lg"
+                                                                                        title="Eliminar"
+                                                                                    aria-label={`Eliminar ${cat.name}`}
+                                                                                    >
+                                                                                        <Trash size={16} />
+                                                                                    </button>
+                                                                                </>
+                                                                            ) : (
+                                                                                <div className="p-1.5 text-slate-700" title="Categoría del sistema bloqueada">
+                                                                                    <Lock size={14} />
+                                                                                </div>
+                                                                            )}
+                                                                        </div>
+
+                                                                        <div className="relative group/color">
+                                                                            <input
+                                                                                type="color"
+                                                                                aria-label={`Color de ${cat.name}`}
+                                                                                value={customColor}
+                                                                                onChange={(e) => {
+                                                                                    updateHouseStatsCategoryColor(cat.id, e.target.value);
+                                                                                    // Also update master color in categories list
                                                                                     const newCategories = categories.map(c =>
-                                                                                        c.id === cat.id ? { ...c, name: editCatName, icon: editCatIcon } : c
+                                                                                        c.id === cat.id ? { ...c, color: e.target.value } : c
                                                                                     );
                                                                                     updateAllExpenseCategories(newCategories);
-                                                                                    setEditingCategoryId(null);
                                                                                 }}
-                                                                                className="p-2 bg-emerald-500 text-white rounded-xl hover:bg-emerald-600 shadow-lg shadow-emerald-500/20"
-                                                                            >
-                                                                                <Check size={18} />
-                                                                            </button>
-                                                                            <button
-                                                                                onClick={() => setEditingCategoryId(null)}
-                                                                                className="p-2 bg-slate-700 text-slate-400 rounded-xl hover:bg-slate-600"
-                                                                            >
-                                                                                <X size={18} />
-                                                                            </button>
+                                                                                className="w-8 h-8 rounded-lg cursor-pointer border-2 border-slate-700 hover:border-emerald-500 transition-colors"
+                                                                            />
+                                                                            <Palette size={10} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none text-white opacity-0 group-hover/color:opacity-100" />
                                                                         </div>
-                                                                    ) : (
-                                                                        <>
-                                                                            {/* Stats Visibility Toggle */}
-                                                                            <button
-                                                                                onClick={() => {
-                                                                                    const newList = isChecked
-                                                                                        ? statsCategoryIds.filter(id => id !== cat.id)
-                                                                                        : [...statsCategoryIds, cat.id];
-                                                                                    updateHouseStatsCategories(newList);
-                                                                                }}
-                                                                                className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all ${isChecked
-                                                                                    ? 'bg-emerald-500 border-emerald-500 text-white'
-                                                                                    : 'bg-transparent border-slate-700 text-transparent hover:border-slate-500'
-                                                                                    }`}
-                                                                                title={isChecked ? "Incluida en estadísticas" : "No incluida en estadísticas"}
-                                                                            >
-                                                                                <Check size={14} strokeWidth={3} />
-                                                                            </button>
-
-                                                                            <span className="text-2xl w-8 text-center">{cat.icon}</span>
-                                                                            <div className="flex-1 min-w-0">
-                                                                                <div className="text-sm font-bold text-slate-200 truncate">{cat.name}</div>
-                                                                                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                                                                                    {isChecked ? 'En Estadísticas' : 'Solo Gastos'}
-                                                                                </div>
-                                                                            </div>
-
-                                                                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                                                {/* Move Up */}
-                                                                                <button
-                                                                                    onClick={() => {
-                                                                                        if (index === 0) return;
-                                                                                        const newCats = [...categories];
-                                                                                        [newCats[index - 1], newCats[index]] = [newCats[index], newCats[index - 1]];
-                                                                                        updateAllExpenseCategories(newCats);
-                                                                                    }}
-                                                                                    disabled={index === 0}
-                                                                                    className="p-1.5 text-slate-500 hover:text-white hover:bg-slate-800 rounded-lg disabled:opacity-0"
-                                                                                >
-                                                                                    <ChevronUp size={16} />
-                                                                                </button>
-                                                                                {/* Move Down */}
-                                                                                <button
-                                                                                    onClick={() => {
-                                                                                        const filtered = categories.filter(c => c.id !== 'settlement');
-                                                                                        if (index === filtered.length - 1) return;
-                                                                                        const newCats = [...categories];
-                                                                                        const realIdx = categories.findIndex(c => c.id === cat.id);
-                                                                                        const nextIdx = categories.findIndex((c, i) => i > realIdx && c.id !== 'settlement');
-                                                                                        if (nextIdx !== -1) {
-                                                                                            [newCats[realIdx], newCats[nextIdx]] = [newCats[nextIdx], newCats[realIdx]];
-                                                                                            updateAllExpenseCategories(newCats);
-                                                                                        }
-                                                                                    }}
-                                                                                    disabled={index === categories.filter(c => c.id !== 'settlement').length - 1}
-                                                                                    className="p-1.5 text-slate-500 hover:text-white hover:bg-slate-800 rounded-lg disabled:opacity-0"
-                                                                                >
-                                                                                    <ChevronDown size={16} />
-                                                                                </button>
-
-                                                                                {cat.id !== 'other' && cat.id !== 'settlement' ? (
-                                                                                    <>
-                                                                                        <button
-                                                                                            onClick={() => {
-                                                                                                setEditingCategoryId(cat.id);
-                                                                                                setEditCatName(cat.name);
-                                                                                                setEditCatIcon(cat.icon);
-                                                                                            }}
-                                                                                            className="p-1.5 text-slate-500 hover:text-blue-400 hover:bg-slate-800 rounded-lg"
-                                                                                            title="Editar"
-                                                                                        >
-                                                                                            <Edit size={16} />
-                                                                                        </button>
-                                                                                        <button
-                                                                                            onClick={() => {
-                                                                                                const firstConfirm = confirm(`¿Estás seguro de que quieres eliminar la categoría "${cat.name}"?`);
-                                                                                                if (firstConfirm) {
-                                                                                                    const secondConfirm = confirm(`¡ATENCIÓN! Al borrarla, TODOS los gastos asociados pasarán a la categoría "OTRO". ¿Confirmas que quieres proceder?`);
-                                                                                                    if (secondConfirm) {
-                                                                                                        deleteExpenseCategory(cat.id);
-                                                                                                    }
-                                                                                                }
-                                                                                            }}
-                                                                                            className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-slate-800 rounded-lg"
-                                                                                            title="Eliminar"
-                                                                                        >
-                                                                                            <Trash size={16} />
-                                                                                        </button>
-                                                                                    </>
-                                                                                ) : (
-                                                                                    <div className="p-1.5 text-slate-700" title="Categoría del sistema bloqueada">
-                                                                                        <Lock size={14} />
-                                                                                    </div>
-                                                                                )}
-                                                                            </div>
-
-                                                                            <div className="relative group/color">
-                                                                                <input
-                                                                                    type="color"
-                                                                                    value={customColor}
-                                                                                    onChange={(e) => {
-                                                                                        updateHouseStatsCategoryColor(cat.id, e.target.value);
-                                                                                        // Also update master color in categories list
-                                                                                        const newCategories = categories.map(c =>
-                                                                                            c.id === cat.id ? { ...c, color: e.target.value } : c
-                                                                                        );
-                                                                                        updateAllExpenseCategories(newCategories);
-                                                                                    }}
-                                                                                    className="w-8 h-8 rounded-lg cursor-pointer border-2 border-slate-700 hover:border-emerald-500 transition-colors"
-                                                                                />
-                                                                                <Palette size={10} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none text-white opacity-0 group-hover/color:opacity-100" />
-                                                                            </div>
-                                                                        </>
-                                                                    )}
-                                                                </div>
+                                                                    </>
+                                                                )}
                                                             </div>
-                                                        );
-                                                    })}
+                                                        </div>
+                                                    );
+                                                })}
 
-                                                    {/* Add New Quick Form */}
-                                                    <div className="bg-slate-900 border border-dashed border-slate-700 rounded-2xl p-3 flex gap-2">
-                                                        <input
-                                                            type="text"
-                                                            value={newCatIcon}
-                                                            onChange={(e) => setNewCatIcon(e.target.value)}
-                                                            className="w-10 h-10 text-center bg-slate-800 border border-slate-700 rounded-xl outline-none focus:border-emerald-500 text-lg"
-                                                            placeholder="📦"
-                                                            maxLength={2}
-                                                        />
-                                                        <input
-                                                            type="text"
-                                                            value={newCatName}
-                                                            onChange={(e) => setNewCatName(e.target.value)}
-                                                            className="flex-1 px-3 bg-slate-800 border border-slate-700 rounded-xl text-sm outline-none focus:border-emerald-500"
-                                                            placeholder="Nueva categoría..."
-                                                        />
-                                                        <button
-                                                            onClick={() => {
-                                                                if (!newCatName.trim()) return;
-                                                                const newCat = {
-                                                                    id: `custom_${Date.now()}`,
-                                                                    name: newCatName.trim(),
-                                                                    icon: newCatIcon || '📦',
-                                                                    color: '#64748B'
-                                                                };
-                                                                updateAllExpenseCategories([...categories, newCat]);
-                                                                // Also add to stats by default
-                                                                updateHouseStatsCategories([...statsCategoryIds, newCat.id]);
-                                                                setNewCatName("");
-                                                                setNewCatIcon("📦");
-                                                            }}
-                                                            disabled={!newCatName.trim()}
-                                                            className="p-2 bg-emerald-500 text-white rounded-xl hover:bg-emerald-600 shadow-lg shadow-emerald-500/20 disabled:opacity-50"
-                                                        >
-                                                            <Plus size={24} />
-                                                        </button>
-                                                    </div>
+                                                {/* Add New Quick Form */}
+                                                <div className="bg-slate-900 border border-dashed border-slate-700 rounded-2xl p-3 flex gap-2">
+                                                    <input
+                                                        type="text"
+                                                        value={newCatIcon}
+                                                        aria-label="Icono de la nueva categoría"
+                                                        onChange={(e) => setNewCatIcon(e.target.value)}
+                                                        className="w-10 h-10 text-center bg-slate-800 border border-slate-700 rounded-xl outline-none focus:border-emerald-500 text-lg"
+                                                        placeholder="📦"
+                                                        maxLength={2}
+                                                    />
+                                                    <input
+                                                        type="text"
+                                                        value={newCatName}
+                                                        aria-label="Nueva categoría"
+                                                        onChange={(e) => setNewCatName(e.target.value)}
+                                                        className="flex-1 px-3 bg-slate-800 border border-slate-700 rounded-xl text-sm outline-none focus:border-emerald-500"
+                                                        placeholder="Nueva categoría..."
+                                                    />
+                                                    <button
+                                                        onClick={() => {
+                                                            if (!newCatName.trim()) return;
+                                                            const newCat = {
+                                                                id: `custom_${Date.now()}`,
+                                                                name: newCatName.trim(),
+                                                                icon: newCatIcon || '📦',
+                                                                color: '#64748B'
+                                                            };
+                                                            updateAllExpenseCategories([...categories, newCat]);
+                                                            // Also add to stats by default
+                                                            updateHouseStatsCategories([...statsCategoryIds, newCat.id]);
+                                                            setNewCatName("");
+                                                            setNewCatIcon("📦");
+                                                        }}
+                                                        disabled={!newCatName.trim()}
+                                                        aria-label="Añadir categoría"
+                                                        className="p-2 bg-emerald-500 text-white rounded-xl hover:bg-emerald-600 shadow-lg shadow-emerald-500/20 disabled:opacity-50"
+                                                    >
+                                                        <Plus size={24} />
+                                                    </button>
                                                 </div>
                                             </div>
                                         </div>
-
-                                        <div className="p-4 bg-slate-900/50 rounded-b-2xl sticky bottom-0 border-t border-slate-700">
-                                            <button
-                                                onClick={() => setShowHouseSettings(false)}
-                                                className="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-3 rounded-xl transition-colors shadow-lg shadow-emerald-500/20"
-                                            >
-                                                Confirmar Cambios
-                                            </button>
-                                        </div>
                                     </div>
-                                </div>
+                                </AppDialog>
                             )}
                         </div>
                     )}
 
                     {/* === BALANCES VIEW === */}
                     {activeTab === 'balances' && (
-                        <div className="space-y-6 animate-in slide-in-from-left-4">
+                        <div className="space-y-3 animate-in slide-in-from-left-4">
 
                             <section aria-label="Saldos entre personas" className="space-y-4">
                             {/* Balances Bars */}
-                            <div className="bg-surface p-6 rounded-2xl border border-slate-700 space-y-4">
+                            <div className="bg-surface p-3 rounded-2xl border border-slate-700 space-y-3">
                                 <h3 className="font-bold text-lg flex items-center gap-2">
                                     <TrendingUp className="text-emerald-500" /> Entre personas · Mes
                                 </h3>
@@ -1647,7 +1378,7 @@ export default function Expenses() {
                             {/* Transactions (How to settle) */}
                             <div className="space-y-2">
                                 <h3 className="text-sm font-bold text-slate-500 uppercase tracking-wider pl-2">Cómo liquidar deudas</h3>
-                                {settlementError?.month === selectedMonth && <p role="alert" className="text-sm text-rose-300">{settlementError.message}</p>}
+                                {settlementError?.month === selectedMonth && <p role="alert" className="app-alert-banner">{settlementError.message}</p>}
                                 {transactions.length === 0 ? (
                                     <div className="p-4 rounded-xl border border-dashed border-slate-700 text-center text-slate-500 text-sm">
                                         Todo cuadrado 👌
@@ -1689,7 +1420,7 @@ export default function Expenses() {
                     {activeTab === 'recurring' && (
                         <div className="space-y-4 animate-in slide-in-from-right-4">
                             <div className="flex justify-between items-center">
-                                <h3 className="font-bold text-lg text-violet-400 flex items-center gap-2">
+                                <h3 className="font-bold text-lg flex items-center gap-2">
                                     <Repeat size={20} /> Gastos Recurrentes
                                 </h3>
                                 <button
@@ -1707,7 +1438,7 @@ export default function Expenses() {
                                         setRecurringEndMonth('');
                                         setShowRecurringForm(!showRecurringForm);
                                     }}
-                                    className={`px-4 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition-all ${showRecurringForm ? 'bg-slate-800 text-slate-300' : 'bg-violet-500 text-white'}`}
+                                    className={showRecurringForm ? 'app-control' : 'app-action'}
                                 >
                                     {showRecurringForm ? <><X size={16} /> Cancelar</> : <><Plus size={16} /> Nuevo</>}
                                 </button>
@@ -1744,7 +1475,7 @@ export default function Expenses() {
                                         } catch (error) { setFormError(error.message || 'No se pudo guardar la regla.'); }
                                         finally { setFormBusy(false); }
                                     }}
-                                    className="bg-violet-500/5 border border-violet-500/20 rounded-2xl p-5 space-y-4 animate-in slide-in-from-top-4"
+                                    className="app-panel p-5 space-y-4 animate-in slide-in-from-top-4"
                                 >
                                     {chargeSelector}
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1780,7 +1511,7 @@ export default function Expenses() {
                                         </select>
                                     </div>
 
-                                    <div className="grid grid-cols-2 gap-3">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                         <div>
                                             <label className="block text-xs font-medium text-slate-400 mb-1">Desde *</label>
                                             <input
@@ -1819,10 +1550,10 @@ export default function Expenses() {
                                     </div>
 
                                     {splitControls}
-                                    {formError && <p role="alert" className="text-rose-300 text-sm">{formError}</p>}
+                                    {formError && <p role="alert" className="app-alert-banner">{formError}</p>}
                                     <button disabled={formBusy}
                                         type="submit"
-                                        className="w-full bg-violet-500 hover:bg-violet-600 text-white font-bold py-3 rounded-xl transition-colors shadow-lg shadow-violet-500/20"
+                                        className="app-action w-full"
                                     >
                                         {editingRecurringId ? 'Actualizar Regla' : '🔄 Crear Recurrente'}
                                     </button>
@@ -1831,7 +1562,7 @@ export default function Expenses() {
 
                             {/* Rules List */}
                             {recurringExpenses.length === 0 && !showRecurringForm ? (
-                                <div className="text-center py-16 opacity-50 space-y-4">
+                                <div className="app-empty">
                                     <div className="bg-slate-800 w-20 h-20 rounded-full flex items-center justify-center mx-auto text-slate-600">
                                         <Repeat size={40} />
                                     </div>
@@ -1841,15 +1572,15 @@ export default function Expenses() {
                             ) : (
                                 <div className="space-y-3">
                                     {recurringExpenses.map(rule => {
-                                        const cat = categories.find(c => c.id === rule.category);
-                                        const payer = householdMembers.find(m => m.id === rule.payerId);
+                                        const cat = categoriesById.get(rule.category);
+                                        const payer = membersById.get(rule.payerId);
                                         const splitCount = rule.splitAmong?.length || householdMembers.length;
                                         const isIndividual = splitCount === 1;
 
                                         return (
                                             <div
                                                 key={rule.id}
-                                                className={`relative p-4 rounded-2xl border transition-all ${rule.active !== false
+                                                className={`relative p-3 rounded-2xl border transition-all ${rule.active !== false
                                                     ? 'bg-surface border-slate-700 hover:border-violet-500/30'
                                                     : 'bg-slate-900/30 border-slate-800 opacity-60'
                                                     }`}
@@ -1864,7 +1595,7 @@ export default function Expenses() {
                                                             <div className="text-xs text-slate-400 flex flex-wrap gap-1.5 mt-1 items-center">
                                                                 <span className="bg-slate-800 px-1.5 py-0.5 rounded">{cat?.name || 'Otro'}</span>
                                                                 <span>•</span>
-                                                                <span>Paga {payer?.displayName?.split(' ')[0] || '???'}</span>
+                                                                <span>Paga {payer?.displayName?.split(' ')[0] || 'Ex-miembro'}</span>
                                                                 {rule.chargeTo === 'common' && <span className="text-sky-300">· A cargo de la CM</span>}
                                                                 <span>•</span>
                                                                 <span className="flex items-center gap-0.5">
@@ -1882,12 +1613,12 @@ export default function Expenses() {
                                                     </div>
 
                                                     <div className="text-right shrink-0">
-                                                        <div className="text-lg font-bold text-white">{Number(rule.amount).toFixed(2)}€</div>
+                                                        <div className="text-lg font-bold text-white">{formatMoney(rule.amount)}</div>
                                                         <div className="text-[10px] text-slate-500 font-bold uppercase mt-0.5">/ mes</div>
                                                     </div>
                                                 </div>
 
-                                                <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-800">
+                                                <div className="flex items-center gap-2 mt-2 pt-1 border-t border-slate-800">
                                                     <button
                                                         onClick={() => {
                                                             setEditingRecurringId(rule.id);
@@ -1939,6 +1670,6 @@ export default function Expenses() {
                 </>
             )}
 
-        </div>
+        </main>
     );
 }

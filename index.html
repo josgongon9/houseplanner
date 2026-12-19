@@ -1,15 +1,27 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-palette="material">
 
 <head>
   <meta charset="UTF-8" />
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>House Planner</title>
   <meta name="description" content="Gestión inteligente de hogar: comidas, gastos y convivencia.">
-  <meta name="theme-color" content="#10b981">
+  <meta name="theme-color" content="#f7f5fc">
+  <script>
+    // Set the initial surface before the application bundle loads.
+    let mode
+    try { mode = localStorage.getItem('houseplanner.mode') } catch {}
+    const dark = mode === 'oscuro' || (mode !== 'claro' && matchMedia('(prefers-color-scheme: dark)').matches)
+    document.documentElement.dataset.mode = dark ? 'oscuro' : 'claro'
+    if (dark) document.querySelector('meta[name="theme-color"]').content = '#131119'
+  </script>
+  <style>
+    html[data-mode="oscuro"] { background: var(--app-bg, #131119); color-scheme: dark; }
+    html[data-mode="claro"] { background: var(--app-bg, #f7f5fc); color-scheme: light; }
+  </style>
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 </head>

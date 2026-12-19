@@ -1,14 +1,53 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
-import { Plus, Trash2, Search, ChefHat, X, Save, FileText, List, Calendar, AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ChefHat, FileText, List, MoreHorizontal, Plus, Save, Search, Trash2 } from 'lucide-react';
+import AppDialog from '../components/AppDialog';
+import './Meals.css';
+
+const byName = new Intl.Collator('es', { sensitivity: 'base' });
+const searchTerm = text => text.trim().toLowerCase().normalize('NFD').replace(/[\u0301\u0308]/g, '');
+
+const MealRows = React.memo(function MealRows({ meals, plannedCounts, shortages, onEdit }) {
+    return meals.map(({ meal }) => {
+        const planned = plannedCounts[meal.id] || 0;
+        const hasStockIssue = shortages.has(meal.id);
+
+        return (
+            <tr key={meal.id}>
+                <th scope="row">
+                    <button type="button" className="meals-entry" aria-haspopup="dialog" onClick={() => onEdit(meal)}>
+                        <span className="meals-entry-name">
+                            {meal.name}
+                            {(meal.notes || meal.ingredients) && <ChefHat size={14} aria-hidden="true" />}
+                        </span>
+                        <span className="meals-entry-type" data-turn={meal.type}>
+                            {meal.type === 'lunch' ? 'Almuerzo' : meal.type === 'dinner' ? 'Cena' : 'Cualquiera'}
+                        </span>
+                    </button>
+                </th>
+                <td className="meals-menu-value" data-planned={planned > 0}>{planned.toFixed(1)}</td>
+                <td className="meals-stock-value" data-shortage={hasStockIssue}>
+                    <span>{Number(meal.quantity || 0).toFixed(1)}</span>
+                    {hasStockIssue && <span className="meals-stock-warning">
+                        <AlertTriangle size={12} aria-hidden="true" /> Falta stock
+                    </span>}
+                </td>
+            </tr>
+        );
+    });
+});
 
 export default function Meals() {
     const { meals, menu, addMeal, clearStocks, updateMeal, deleteMeal } = useStore();
     const [showAdd, setShowAdd] = useState(false);
     const [search, setSearch] = useState("");
+    const [onlyShortages, setOnlyShortages] = useState(false);
     const [sortBy, setSortBy] = useState("quantity-asc");
     const [clearingStocks, setClearingStocks] = useState(false);
     const [clearError, setClearError] = useState('');
+    const [saving, setSaving] = useState(false);
+    const [saveError, setSaveError] = useState('');
+    const stockOptions = useRef(null);
 
     // Detail Modal State
     const [editingMeal, setEditingMeal] = useState(null);
@@ -23,6 +62,7 @@ export default function Meals() {
 
     useEffect(() => {
         if (editingMeal) {
+            setSaveError('');
             setNotes(editingMeal.notes || "");
             setIngredients(editingMeal.ingredients || "");
             setEditingQuantity(editingMeal.quantity || 0);
@@ -49,26 +89,34 @@ export default function Meals() {
         return counts;
     }, [menu]);
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
-        if (!name) return;
-        addMeal(name, type, quantity);
-        setName("");
-        setQuantity(1);
-        setShowAdd(false);
+        if (!name.trim() || saving) return;
+        setSaving(true);
+        setSaveError('');
+        try {
+            await addMeal(name.trim(), type, quantity);
+            setName("");
+            setQuantity(1);
+            setShowAdd(false);
+        } catch { setSaveError('No se pudo añadir la comida.'); }
+        finally { setSaving(false); }
     };
 
     const handleUpdateRecipe = async () => {
-        if (!editingMeal) return;
-        await updateMeal(editingMeal.id, {
-            notes,
-            ingredients,
-            quantity: Number(editingQuantity)
-        });
-        setEditingMeal(null);
+        if (!editingMeal || saving) return;
+        setSaving(true);
+        setSaveError('');
+        try {
+            await updateMeal(editingMeal.id, { notes, ingredients, quantity: Number(editingQuantity) });
+            setEditingMeal(null);
+        } catch { setSaveError('No se pudo guardar la receta.'); }
+        finally { setSaving(false); }
     };
 
     const handleClearStocks = async () => {
+        stockOptions.current.open = false;
+        stockOptions.current.querySelector('summary').focus();
         if (!window.confirm('¿Poner a cero el stock de todas las comidas del hogar? Se conservarán las recetas y el menú.')) return;
         setClearingStocks(true);
         setClearError('');
@@ -82,275 +130,190 @@ export default function Meals() {
         }
     };
 
+    const handleDeleteMeal = async () => {
+        if (saving || !window.confirm(`¿Estás seguro de que quieres eliminar "${editingMeal.name}"? Esta acción no se puede deshacer.`)) return;
+        setSaving(true);
+        setSaveError('');
+        try {
+            await deleteMeal(editingMeal.id);
+            setEditingMeal(null);
+        } catch { setSaveError('No se pudo eliminar la comida.'); }
+        finally { setSaving(false); }
+    };
+
+    const sortedMeals = useMemo(() => {
+        const direction = sortBy === 'quantity-asc' ? 1 : sortBy === 'quantity-desc' ? -1 : 0;
+        return [...meals].sort((a, b) =>
+            direction * (Number(a.quantity || 0) - Number(b.quantity || 0)) || byName.compare(a.name, b.name)
+        ).map(meal => ({ meal, searchName: searchTerm(meal.name) }));
+    }, [meals, sortBy]);
+
+    const shortages = useMemo(() => new Set(meals
+        .filter(meal => (plannedCounts[meal.id] || 0) > Number(meal.quantity || 0))
+        .map(meal => meal.id)), [meals, plannedCounts]);
+
     const filteredMeals = useMemo(() => {
-        const compareByName = (a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' });
-
-        return meals
-            .filter(m => m.name.toLowerCase().includes(search.toLowerCase()))
-            .sort((a, b) => {
-                if (sortBy === 'quantity-asc') {
-                    return Number(a.quantity || 0) - Number(b.quantity || 0) || compareByName(a, b);
-                }
-
-                if (sortBy === 'quantity-desc') {
-                    return Number(b.quantity || 0) - Number(a.quantity || 0) || compareByName(a, b);
-                }
-
-                return compareByName(a, b);
-            });
-    }, [meals, search, sortBy]);
+        const query = searchTerm(search);
+        return sortedMeals.filter(({ meal, searchName }) =>
+            (!onlyShortages || shortages.has(meal.id)) && searchName.includes(query)
+        );
+    }, [sortedMeals, search, shortages, onlyShortages]);
 
     return (
-        <div className="p-4 space-y-4 max-w-md mx-auto w-full">
-            <header className="flex justify-between items-center">
-                <h1 className="text-2xl font-bold bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">Comidas</h1>
-                <button
-                    onClick={() => setShowAdd(!showAdd)}
-                    className="bg-primary hover:bg-blue-600 text-white p-2 rounded-full shadow-lg transition-transform active:scale-95"
-                >
-                    <Plus size={24} />
-                </button>
-            </header>
-
-            {/* Search and sorting */}
-            <div className="flex gap-2">
-                <div className="relative flex-1 min-w-0">
-                    <Search className="absolute left-3 top-3 text-slate-400" size={18} />
-                    <input
-                        type="text"
-                        placeholder="Buscar..."
-                        className="w-full bg-surface border border-slate-700 rounded-xl py-2 pl-10 pr-4 focus:outline-none focus:border-primary transition-colors"
-                        value={search}
-                        onChange={e => setSearch(e.target.value)}
-                    />
-                </div>
-                <label className="sr-only" htmlFor="meal-sort">Ordenar comidas</label>
-                <select
-                    id="meal-sort"
-                    aria-label="Ordenar comidas"
-                    className="max-w-[148px] bg-surface border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-primary transition-colors"
-                    value={sortBy}
-                    onChange={e => setSortBy(e.target.value)}
-                >
-                    <option value="quantity-asc">Menos stock</option>
-                    <option value="quantity-desc">Más stock</option>
-                    <option value="name">Nombre A-Z</option>
-                </select>
-            </div>
-
-            <div className="flex flex-col items-end gap-2">
-                <button
-                    type="button"
-                    onClick={handleClearStocks}
-                    disabled={clearingStocks || meals.length === 0}
-                    className="text-sm font-medium text-red-400 hover:text-red-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                    {clearingStocks ? 'Limpiando stock...' : 'Limpiar stocks'}
-                </button>
-                {clearError && <p role="alert" className="text-sm text-red-400">{clearError}</p>}
-            </div>
-
-            {/* Add Form */}
-            {showAdd && (
-                <form onSubmit={handleSubmit} className="bg-surface p-4 rounded-xl border border-slate-700 space-y-4 animate-in slide-in-from-top-4 fade-in">
-                    <div>
-                        <label className="block text-xs font-medium text-slate-400 mb-1">Nombre</label>
+        <main className="app-page meals-page">
+            <header className="meals-header">
+                <h1 className="app-page-title sr-only sm:not-sr-only">Comidas</h1>
+                <div className="meals-filters">
+                    <div className="meals-search">
+                        <Search size={17} aria-hidden="true" />
                         <input
-                            className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 focus:border-primary outline-none"
-                            value={name}
-                            onChange={e => setName(e.target.value)}
-                            placeholder="Ej. Lentejas"
+                            type="search"
+                            aria-label="Buscar comidas"
+                            placeholder="Buscar..."
+                            className="app-input"
+                            value={search}
+                            onChange={e => setSearch(e.target.value)}
                         />
                     </div>
-                    <div className="flex gap-4">
-                        <div className="flex-1">
-                            <label className="block text-xs font-medium text-slate-400 mb-1">Tipo</label>
-                            <select
-                                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 outline-none"
-                                value={type}
-                                onChange={e => setType(e.target.value)}
+                    <select
+                        aria-label="Ordenar comidas"
+                        className="app-input"
+                        value={sortBy}
+                        onChange={e => setSortBy(e.target.value)}
+                    >
+                        <option value="quantity-asc">Menos stock</option>
+                        <option value="quantity-desc">Más stock</option>
+                        <option value="name">Nombre A-Z</option>
+                    </select>
+                </div>
+                <div className="meals-actions">
+                    <button
+                        type="button"
+                        aria-label="Añadir comida"
+                        aria-haspopup="dialog"
+                        onClick={() => { setSaveError(''); setShowAdd(true); }}
+                        className="app-action"
+                    >
+                        <Plus size={18} aria-hidden="true" /><span className="hidden sm:inline">Añadir</span>
+                    </button>
+                    <details
+                        className="meals-options"
+                        ref={stockOptions}
+                        onBlur={event => {
+                            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+                                event.currentTarget.open = false;
+                            }
+                        }}
+                        onKeyDown={event => {
+                            if (event.key !== 'Escape' || !event.currentTarget.open) return;
+                            event.preventDefault();
+                            event.currentTarget.open = false;
+                            event.currentTarget.querySelector('summary').focus();
+                        }}
+                    >
+                        <summary className="app-control" aria-label="Opciones de stock"><MoreHorizontal size={20} aria-hidden="true" /></summary>
+                        <div className="app-panel meals-options-panel">
+                            <button
+                                type="button"
+                                onClick={handleClearStocks}
+                                disabled={clearingStocks || meals.length === 0}
+                                className="app-control meals-danger"
                             >
+                                Limpiar stocks
+                            </button>
+                        </div>
+                    </details>
+                </div>
+            </header>
+
+            {clearingStocks && <p className="meals-message" role="status">Limpiando stocks…</p>}
+            {clearError && <p role="alert" className="app-alert-banner">{clearError}</p>}
+
+            {showAdd && <AppDialog title="Añadir comida" busy={saving} onClose={() => setShowAdd(false)}>
+                <form onSubmit={handleSubmit} className="grid gap-4">
+                    <fieldset disabled={saving} className="grid min-w-0 grid-cols-2 gap-3">
+                        <label className="app-field col-span-full">Nombre
+                            <input className="app-input" value={name} onChange={e => setName(e.target.value)} placeholder="Ej. Lentejas" required />
+                        </label>
+                        <label className="app-field">Tipo
+                            <select className="app-input" value={type} onChange={e => setType(e.target.value)}>
                                 <option value="lunch">Almuerzo</option>
                                 <option value="dinner">Cena</option>
                                 <option value="both">Ambos</option>
                             </select>
-                        </div>
-                        <div className="w-28">
-                            <label className="block text-xs font-medium text-slate-400 mb-1">Stock (porciones)</label>
-                            <input
-                                type="number"
-                                step="0.5"
-                                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 outline-none"
-                                value={quantity}
-                                onChange={e => setQuantity(e.target.value)}
-                                min="0"
-                            />
-                        </div>
-                    </div>
-                    <button type="submit" className="w-full bg-primary text-white font-bold py-2 rounded-lg hover:bg-blue-600">
-                        Guardar
-                    </button>
+                        </label>
+                        <label className="app-field">Stock (porciones)
+                            <input type="number" step="0.5" min="0" inputMode="decimal" className="app-input" value={quantity} onChange={e => setQuantity(e.target.value)} />
+                        </label>
+                    </fieldset>
+                    {saveError && <p role="alert" className="app-alert-banner">{saveError}</p>}
+                    <button type="submit" className="app-action w-full" disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</button>
                 </form>
-            )}
+            </AppDialog>}
 
-            {/* List */}
-            <div className="space-y-3 pb-20">
-                {filteredMeals.map(meal => {
-                    const planned = plannedCounts[meal.id] || 0;
-                    const hasStockIssue = planned > meal.quantity;
-
-                    return (
-                        <div key={meal.id} className={`bg-surface p-3 rounded-xl border flex justify-between items-center shadow-md hover:border-slate-500 transition-colors ${hasStockIssue ? 'border-red-500/50 bg-red-500/5' : 'border-slate-700'}`}>
-                            <div className="flex-1 cursor-pointer" onClick={() => setEditingMeal(meal)}>
-                                <div className="flex items-center gap-2">
-                                    <h3 className="font-semibold text-lg">{meal.name}</h3>
-                                    {(meal.notes || meal.ingredients) && <ChefHat size={14} className="text-emerald-400" />}
-                                    {hasStockIssue && (
-                                        <div className="bg-red-500 text-white p-1 rounded-full animate-pulse" title="¡Necesitas cocinar más!">
-                                            <AlertTriangle size={12} />
-                                        </div>
-                                    )}
-                                </div>
-                                <div className="flex items-center gap-2 mt-1">
-                                    <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${meal.type === 'lunch' ? 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/20' :
-                                        meal.type === 'dinner' ? 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/20' :
-                                            'bg-slate-800 text-slate-400 border border-slate-700'
-                                        }`}>
-                                        {meal.type === 'lunch' ? 'Almuerzo' : meal.type === 'dinner' ? 'Cena' : 'Cualquiera'}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center gap-3">
-                                <div className="flex items-center gap-2">
-                                    <div className={`flex flex-col items-center justify-center min-w-[50px] rounded-xl p-2 border transition-colors ${(plannedCounts[meal.id] || 0) > 0
-                                        ? 'bg-blue-500/10 border-blue-500/30'
-                                        : 'bg-slate-900 border-slate-800'
-                                        }`}>
-                                        <span className={`text-[10px] font-bold uppercase tracking-tighter mb-0.5 ${(plannedCounts[meal.id] || 0) > 0 ? 'text-blue-400/80' : 'text-slate-500'
-                                            }`}>Menú</span>
-                                        <span className={`font-black text-base ${(plannedCounts[meal.id] || 0) > 0 ? 'text-blue-400' : 'text-slate-500'}`}>
-                                            {(plannedCounts[meal.id] || 0).toFixed(1)}
-                                        </span>
+            {meals.length ? (
+                <div className="app-panel meals-inventory">
+                    <table aria-label="Inventario de comidas">
+                        <thead>
+                            <tr>
+                                <th scope="col">
+                                    <div className="meals-title">
+                                        Comida
+                                        {(shortages.size > 0 || onlyShortages) && <button type="button" className="meals-shortage-filter"
+                                            aria-label={`Solo con falta de stock (${shortages.size})`} aria-pressed={onlyShortages}
+                                            title={onlyShortages ? 'Mostrar todas las comidas' : 'Solo con falta de stock'}
+                                            onClick={() => setOnlyShortages(value => !value)}>
+                                            <AlertTriangle size={14} aria-hidden="true" />
+                                            <span>{shortages.size}</span>
+                                            <span className="hidden sm:inline">con falta de stock</span>
+                                            {onlyShortages && <span aria-hidden="true">×</span>}
+                                        </button>}
                                     </div>
-                                    <div className="flex flex-col items-center justify-center min-w-[50px] bg-slate-900 rounded-xl p-2 border border-slate-800">
-                                        <span className="text-[10px] text-slate-500 font-bold uppercase tracking-tighter mb-0.5">Stock</span>
-                                        <span className={`font-black text-base ${meal.quantity === 0 ? 'text-red-500' : 'text-white'}`}>
-                                            {Number(meal.quantity).toFixed(1)}
-                                        </span>
-                                    </div>
-                                </div>
-                                <button
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (window.confirm(`¿Estás seguro de que quieres eliminar "${meal.name}"? Esta acción no se puede deshacer.`)) {
-                                            deleteMeal(meal.id);
-                                        }
-                                    }}
-                                    aria-label={`Eliminar ${meal.name}`}
-                                    className="text-slate-500 hover:text-red-400 transition-colors p-2"
-                                >
-                                    <Trash2 size={20} />
-                                </button>
+                                </th>
+                                <th scope="col" className="meals-menu-column">Menú</th>
+                                <th scope="col" className="meals-stock-column">Stock</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {!filteredMeals.length && <tr><td className="meals-no-results" colSpan={3}>
+                                <p role="status">{onlyShortages && !shortages.size ? 'Hay stock para todo el menú.' : 'No hay comidas con esta búsqueda.'}</p>
+                                <button type="button" className="app-control" onClick={() => { setSearch(''); setOnlyShortages(false); }}>Ver todas</button>
+                            </td></tr>}
+                            <MealRows meals={filteredMeals} plannedCounts={plannedCounts} shortages={shortages} onEdit={setEditingMeal} />
+                        </tbody>
+                    </table>
+                </div>
+            ) : <p className="app-panel app-empty">Todavía no hay comidas.</p>}
+
+            {editingMeal && <AppDialog title={editingMeal.name} busy={saving} onClose={() => setEditingMeal(null)}>
+                <form className="grid gap-4" onSubmit={event => { event.preventDefault(); handleUpdateRecipe(); }}>
+                    <fieldset disabled={saving} className="grid min-w-0 gap-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label htmlFor="recipe-stock" className="app-field">Stock Disponible</label>
+                            <div className="flex items-center gap-1">
+                                <button type="button" className="app-control" aria-label="Reducir stock" onClick={() => setEditingQuantity(Math.max(0, Number(editingQuantity) - 0.5))}>-</button>
+                                <input id="recipe-stock" type="number" step="any" min="0" inputMode="decimal" required className="app-input !w-20 text-center" value={editingQuantity} onChange={e => setEditingQuantity(e.target.value)} />
+                                <button type="button" className="app-control" aria-label="Aumentar stock" onClick={() => setEditingQuantity(Number(editingQuantity) + 0.5)}>+</button>
                             </div>
                         </div>
-                    );
-                })}
-
-                {filteredMeals.length === 0 && (
-                    <div className="text-center py-10 text-slate-500">
-                        No hay comidas registradas. ¡Añade algunas!
+                        <label className="app-field">
+                            <span className="inline-flex items-center gap-2"><List size={16} /> Ingredientes y cantidades</span>
+                            <textarea className="app-input min-h-24" value={ingredients} onChange={e => setIngredients(e.target.value)} />
+                        </label>
+                        <label className="app-field">
+                            <span className="inline-flex items-center gap-2"><FileText size={16} /> Preparación y notas</span>
+                            <textarea className="app-input min-h-32" value={notes} onChange={e => setNotes(e.target.value)} />
+                        </label>
+                    </fieldset>
+                    {saveError && <p role="alert" className="app-alert-banner">{saveError}</p>}
+                    <div className="meals-recipe-actions">
+                        <button type="button" className="app-control meals-danger" onClick={handleDeleteMeal} disabled={saving} aria-label={`Eliminar ${editingMeal.name}`}>
+                            <Trash2 size={17} aria-hidden="true" /> Eliminar
+                        </button>
+                        <button type="submit" className="app-action" disabled={saving}><Save size={18} aria-hidden="true" /> Guardar receta</button>
                     </div>
-                )}
-            </div>
-
-            {/* Recipe / Detail Modal */}
-            {
-                editingMeal && (
-                    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4 animate-in fade-in">
-                        <div className="bg-surface w-full max-w-2xl h-[90vh] sm:h-auto sm:max-h-[85vh] rounded-t-3xl sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden animate-in slide-in-from-bottom-10">
-                            {/* Modal Header */}
-                            <div className="p-6 border-b border-slate-800 flex justify-between items-center bg-slate-900/50">
-                                <div>
-                                    <h2 className="text-xl font-bold text-white">{editingMeal.name}</h2>
-                                    <p className="text-xs text-slate-400 uppercase tracking-widest font-bold">Recetario y Notas</p>
-                                </div>
-                                <button
-                                    onClick={() => setEditingMeal(null)}
-                                    className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-full transition-colors"
-                                >
-                                    <X size={20} />
-                                </button>
-                            </div>
-
-                            {/* Modal Body */}
-                            <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                                {/* Stock Adjustment Section */}
-                                <div className="bg-slate-900/40 p-4 rounded-2xl border border-slate-800 flex items-center justify-between">
-                                    <div className="space-y-0.5">
-                                        <label className="text-xs font-bold text-slate-500 uppercase tracking-widest">Stock Disponible</label>
-                                        <div className="text-2xl font-black text-white">{Number(editingQuantity).toFixed(1)} <span className="text-xs text-slate-500 font-medium">porciones</span></div>
-                                    </div>
-                                    <div className="flex items-center gap-3 bg-black/20 p-1.5 rounded-xl border border-slate-800">
-                                        <button
-                                            onClick={() => setEditingQuantity(Math.max(0, Number(editingQuantity) - 0.5))}
-                                            className="w-10 h-10 flex items-center justify-center bg-slate-800 hover:bg-slate-700 text-white rounded-lg transition-colors font-bold text-xl"
-                                        >-</button>
-                                        <input
-                                            type="number"
-                                            step="0.5"
-                                            className="w-16 bg-transparent text-center font-black text-lg outline-none"
-                                            value={editingQuantity}
-                                            onChange={e => setEditingQuantity(e.target.value)}
-                                        />
-                                        <button
-                                            onClick={() => setEditingQuantity(Number(editingQuantity) + 0.5)}
-                                            className="w-10 h-10 flex items-center justify-center bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg transition-colors font-bold text-xl"
-                                        >+</button>
-                                    </div>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <label className="flex items-center gap-2 text-sm font-bold text-emerald-400 uppercase tracking-wider">
-                                        <List size={16} />
-                                        Ingredientes / Cantidades
-                                    </label>
-                                    <textarea
-                                        className="w-full bg-slate-900/50 border border-slate-800 rounded-2xl p-4 text-sm text-slate-200 focus:border-emerald-500 outline-none min-h-[120px] transition-all"
-                                        placeholder="Ej: 200g Lentejas, 1 Chorizo, 2 Patatas..."
-                                        value={ingredients}
-                                        onChange={e => setIngredients(e.target.value)}
-                                    />
-                                </div>
-
-                                <div className="space-y-2">
-                                    <label className="flex items-center gap-2 text-sm font-bold text-blue-400 uppercase tracking-wider">
-                                        <FileText size={16} />
-                                        Preparación / Notas
-                                    </label>
-                                    <textarea
-                                        className="w-full bg-slate-900/50 border border-slate-800 rounded-2xl p-4 text-sm text-slate-200 focus:border-blue-500 outline-none min-h-[200px] transition-all"
-                                        placeholder="Ej: Sofreír la cebolla, añadir las lentejas y dejar cocer 40 min..."
-                                        value={notes}
-                                        onChange={e => setNotes(e.target.value)}
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Modal Footer */}
-                            <div className="p-6 pb-12 sm:pb-6 border-t border-slate-800 bg-slate-900/50">
-                                <button
-                                    onClick={handleUpdateRecipe}
-                                    className="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-4 rounded-2xl flex items-center justify-center gap-2 transition-all shadow-lg active:scale-[0.98]"
-                                >
-                                    <Save size={20} />
-                                    Guardar Receta
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                )
-            }
-        </div >
+                </form>
+            </AppDialog>}
+        </main>
     );
 }

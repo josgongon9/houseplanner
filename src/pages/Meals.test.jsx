@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import Meals from '../pages/Meals';
 import * as StoreContext from '../context/StoreContext';
 
@@ -24,6 +24,16 @@ describe('Meals Component', () => {
         }
     ];
 
+    const expectMealOrder = names => {
+        const rows = screen.getAllByRole('rowheader');
+        expect(rows).toHaveLength(names.length);
+        names.forEach((name, index) => {
+            expect(within(rows[index]).getByRole('button', { name: new RegExp(name) })).toBeInTheDocument();
+        });
+    };
+
+    const openStockOptions = () => fireEvent.click(screen.getByLabelText('Opciones de stock'));
+
     it('renders meals with the lowest stock first by default', () => {
         StoreContext.useStore.mockReturnValue({
             meals: mockMeals,
@@ -42,8 +52,7 @@ describe('Meals Component', () => {
         expect(screen.getByText('Almuerzo')).toBeInTheDocument();
         expect(screen.getByText('Cena')).toBeInTheDocument();
 
-        const mealNames = screen.getAllByRole('heading', { level: 3 });
-        expect(mealNames.map(meal => meal.textContent)).toEqual(['Lentejas', 'Sopa']);
+        expectMealOrder(['Lentejas', 'Sopa']);
     });
 
     it('allows sorting meals by highest stock and by name', () => {
@@ -64,14 +73,13 @@ describe('Meals Component', () => {
 
         render(<Meals />);
 
-        const getMealNames = () => screen.getAllByRole('heading', { level: 3 }).map(meal => meal.textContent);
-        expect(getMealNames()).toEqual(['Croquetas', 'Arroz', 'Berenjenas']);
+        expectMealOrder(['Croquetas', 'Arroz', 'Berenjenas']);
 
         fireEvent.change(screen.getByLabelText('Ordenar comidas'), { target: { value: 'quantity-desc' } });
-        expect(getMealNames()).toEqual(['Berenjenas', 'Arroz', 'Croquetas']);
+        expectMealOrder(['Berenjenas', 'Arroz', 'Croquetas']);
 
         fireEvent.change(screen.getByLabelText('Ordenar comidas'), { target: { value: 'name' } });
-        expect(getMealNames()).toEqual(['Arroz', 'Berenjenas', 'Croquetas']);
+        expectMealOrder(['Arroz', 'Berenjenas', 'Croquetas']);
     });
 
     it('shows stock warning when planned portions exceed available stock', () => {
@@ -86,12 +94,12 @@ describe('Meals Component', () => {
 
         render(<Meals />);
 
-        // Check if there is a warning badge or special style
-        // We added a title="¡Necesitas cocinar más!" to the AlertTriangle container
-        expect(screen.getByTitle('¡Necesitas cocinar más!')).toBeInTheDocument();
+        const shortage = within(screen.getByRole('row', { name: /Lentejas/ })).getByText('Falta stock');
+        expect(shortage).toBeInTheDocument();
+        expect(within(screen.getByRole('row', { name: /Sopa/ })).queryByText('Falta stock')).not.toBeInTheDocument();
     });
 
-    it('displays planned portions correctly in the Menú badge', () => {
+    it('displays planned portions under the shared Menú column', () => {
         StoreContext.useStore.mockReturnValue({
             meals: mockMeals,
             menu: mockMenu, // 2.0 portions for meal1
@@ -103,10 +111,11 @@ describe('Meals Component', () => {
 
         render(<Meals />);
 
-        // meal1 (Lentejas) should show 2.0 in the menu badge
-        // The badge is a box with text "Menú" and the number
-        const menuBadge = screen.getAllByText('2.0')[0];
-        expect(menuBadge).toBeInTheDocument();
+        expect(screen.getByRole('columnheader', { name: 'Menú' })).toBeInTheDocument();
+        expect(screen.getByRole('columnheader', { name: 'Stock' })).toBeInTheDocument();
+        const [planned, available] = within(screen.getByRole('row', { name: /Lentejas/ })).getAllByRole('cell');
+        expect(planned).toHaveTextContent('2.0');
+        expect(available).toHaveTextContent('1.0');
     });
 
     it('filters meals by search query', () => {
@@ -128,15 +137,33 @@ describe('Meals Component', () => {
         expect(screen.queryByText('Sopa')).not.toBeInTheDocument();
     });
 
+    it('finds accented names and combines the shortage filter with the search', () => {
+        const meals = [...mockMeals, { id: 'm3', name: 'Salmón al limón', type: 'dinner', quantity: 3 }];
+        StoreContext.useStore.mockReturnValue({ meals, menu: mockMenu });
+        render(<Meals />);
+        fireEvent.change(screen.getByLabelText('Buscar comidas'), { target: { value: '  SALMON ' } });
+        expectMealOrder(['Salmón al limón']);
+        const filter = screen.getByRole('button', { name: 'Solo con falta de stock (1)' });
+        fireEvent.click(filter);
+        expect(screen.getByRole('status')).toHaveTextContent('No hay comidas');
+        fireEvent.click(screen.getByRole('button', { name: 'Ver todas' }));
+        expectMealOrder(['Lentejas', 'Salmón al limón', 'Sopa']);
+        fireEvent.click(filter);
+        expectMealOrder(['Lentejas']);
+        expect(filter).toHaveAttribute('aria-pressed', 'true');
+    });
+
     it('confirms before clearing all stocks, even when the list is filtered', async () => {
         const clearStocks = vi.fn().mockResolvedValue();
         const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
         StoreContext.useStore.mockReturnValue({ meals: mockMeals, menu: [], clearStocks });
         render(<Meals />);
         fireEvent.change(screen.getByPlaceholderText('Buscar...'), { target: { value: 'lent' } });
+        openStockOptions();
         fireEvent.click(screen.getByRole('button', { name: 'Limpiar stocks' }));
         expect(clearStocks).not.toHaveBeenCalled();
         confirmSpy.mockReturnValue(true);
+        openStockOptions();
         fireEvent.click(screen.getByRole('button', { name: 'Limpiar stocks' }));
         await waitFor(() => expect(clearStocks).toHaveBeenCalledOnce());
         expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('todas las comidas'));
@@ -148,13 +175,14 @@ describe('Meals Component', () => {
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
         StoreContext.useStore.mockReturnValue({ meals: mockMeals, menu: [], clearStocks: vi.fn().mockRejectedValue(new Error('offline')) });
         render(<Meals />);
+        openStockOptions();
         fireEvent.click(screen.getByRole('button', { name: 'Limpiar stocks' }));
         expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo limpiar todo el stock');
         confirmSpy.mockRestore();
         errorSpy.mockRestore();
     });
 
-    it('opens recipe modal and allows stock adjustment', () => {
+    it('opens recipe modal and allows stock adjustment', async () => {
         const mockUpdateMeal = vi.fn();
         StoreContext.useStore.mockReturnValue({
             meals: mockMeals,
@@ -183,12 +211,13 @@ describe('Meals Component', () => {
         // Save
         fireEvent.click(screen.getByText(/Guardar Receta/i));
 
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
         expect(mockUpdateMeal).toHaveBeenCalledWith('meal1', expect.objectContaining({
             quantity: 1.5
         }));
     });
 
-    it('shows double confirmation before deleting', () => {
+    it('asks for confirmation before deleting a meal from its recipe', async () => {
         const mockDeleteMeal = vi.fn();
         const confirmSpy = vi.spyOn(window, 'confirm').mockImplementation(() => true);
 
@@ -201,8 +230,10 @@ describe('Meals Component', () => {
 
         render(<Meals />);
 
-        const trashBtn = screen.getByLabelText(/Eliminar Lentejas/i);
+        fireEvent.click(screen.getByRole('button', { name: /Lentejas/ }));
+        const trashBtn = within(screen.getByRole('dialog')).getByRole('button', { name: 'Eliminar Lentejas' });
         fireEvent.click(trashBtn);
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
         expect(confirmSpy).toHaveBeenCalled();
         expect(mockDeleteMeal).toHaveBeenCalledWith('meal1');

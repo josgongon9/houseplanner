@@ -1,3 +1,7 @@
+import { formatMoney } from './money';
+
+const names = new Intl.Collator('es', { sensitivity: 'base', numeric: true });
+
 export const HOUSE_STATUSES = { pending: 'Pendiente', gift: 'Regalo', purchased: 'Comprado', owned: 'Ya lo tenemos' };
 export const INVENTORY_COLUMNS = { name: 'Objeto', category: 'Categoría', status: 'Estado', payer: 'Paga / regala', estimated: 'Estimado', actual: 'Real' };
 export function compareHouseItems(a, b, key, direction = 'asc') {
@@ -5,7 +9,7 @@ export function compareHouseItems(a, b, key, direction = 'asc') {
     const av = value(a), bv = value(b);
     if (av == null && bv != null) return 1;
     if (bv == null && av != null) return -1;
-    const result = ['estimated', 'actual'].includes(key) ? (av || 0) - (bv || 0) : String(av || '').localeCompare(String(bv || ''), 'es', { sensitivity: 'base', numeric: true });
+    const result = ['estimated', 'actual'].includes(key) ? (av || 0) - (bv || 0) : names.compare(av || '', bv || '');
     return result ? result * (direction === 'desc' ? -1 : 1) : a.name.localeCompare(b.name, 'es');
 }
 export const HOUSE_CATEGORIES = ['Electrodomésticos', 'Muebles', 'Cocina', 'Baño', 'Dormitorio', 'Salón', 'Decoración', 'Otros'];
@@ -14,7 +18,7 @@ export function houseCategories(data) {
     return [...new Map(['Otros', ...names].filter(Boolean).map(name => [houseName(name), name])).values()].sort((a, b) => a.localeCompare(b, 'es'));
 }
 export const houseName = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('es');
-export const money = cents => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format((cents || 0) / 100);
+export const money = cents => formatMoney((cents || 0) / 100);
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export function cents(value, signed = false) {
     if (value === '' || value == null) return null;

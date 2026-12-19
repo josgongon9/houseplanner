@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { DeviceTheme } from '../context/Theme';
 import Profile from '../pages/Profile';
 import * as StoreContext from '../context/StoreContext';
 import * as Firebase from '../lib/firebase';
@@ -46,7 +47,40 @@ describe('Profile Component', () => {
         vi.clearAllMocks();
     });
 
-    it('renders user information', () => {
+    it('applies Material from Profile, remembers an override and can follow the system again', async () => {
+        StoreContext.useStore.mockReturnValue({ user: mockUser, household: mockHouseholds[0] });
+        const media = new EventTarget();
+        media.matches = true;
+        vi.stubGlobal('matchMedia', () => media);
+        const root = document.documentElement;
+        const choose = name => fireEvent.click(screen.getByRole('button', { name }));
+        const show = async () => {
+            const view = render(<DeviceTheme><Profile fetchHouseholds={async () => mockHouseholds} /></DeviceTheme>);
+            await screen.findByText('Hogar Test');
+            return view;
+        };
+        try {
+            const first = await show();
+            expect(root.dataset.palette).toBe('material');
+            expect(root.dataset.mode).toBe('oscuro');
+            choose('Claro');
+            expect(root.dataset.mode).toBe('claro');
+            first.unmount();
+            await show();
+            expect(screen.getByRole('button', { name: 'Claro' })).toHaveAttribute('aria-pressed', 'true');
+            expect(root.dataset.mode).toBe('claro');
+            choose('Oscuro');
+            expect(root.dataset.mode).toBe('oscuro');
+            choose('Sistema');
+            act(() => media.dispatchEvent(Object.assign(new Event('change'), { matches: false })));
+            expect(root.dataset.mode).toBe('claro');
+        } finally {
+            vi.unstubAllGlobals();
+            localStorage.removeItem('houseplanner.mode');
+        }
+    });
+
+    it('renders user information', async () => {
         StoreContext.useStore.mockReturnValue({
             user: mockUser,
             household: mockHouseholds[0],
@@ -64,6 +98,7 @@ describe('Profile Component', () => {
 
         render(<Profile />);
 
+        await screen.findByText('Hogar Test');
         expect(screen.getByText('Jose')).toBeInTheDocument();
         expect(screen.getByText('jose@test.com')).toBeInTheDocument();
     });
@@ -132,6 +167,7 @@ describe('Profile Component', () => {
 
         expect(confirmSpy).toHaveBeenCalledWith('¿Eliminar a Maria de este hogar?');
         expect(mockRemoveMember).toHaveBeenCalledWith('house1', 'user2');
+        await waitFor(() => expect(screen.queryByText('Maria')).toBeNull());
 
         confirmSpy.mockRestore();
     });
@@ -167,6 +203,7 @@ describe('Profile Component', () => {
 
         expect(confirmSpy).toHaveBeenCalledWith('¿Estás seguro de que quieres salir del hogar?');
         expect(mockRemoveMember).toHaveBeenCalledWith('house1', 'user1');
+        await waitFor(() => expect(screen.queryByText('Hogar Test')).toBeNull());
 
         confirmSpy.mockRestore();
     });

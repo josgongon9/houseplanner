@@ -1,0 +1,247 @@
+.app-page.meals-page { max-width: 860px; }
+
+.meals-header, .meals-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.meals-header .app-action { min-width: 44px; padding-inline: 10px; }
+.meals-header h1 { margin-inline-end: 6px; }
+
+.meals-options {
+    position: relative;
+}
+
+.meals-options summary {
+    padding-inline: 0;
+    list-style: none;
+    cursor: pointer;
+}
+
+.meals-options summary::-webkit-details-marker {
+    display: none;
+}
+
+.meals-options[open] summary {
+    background: var(--app-accent-bg);
+    color: var(--app-accent);
+}
+
+.meals-options-panel {
+    position: absolute;
+    z-index: 5;
+    inset: calc(100% + 6px) 0 auto auto;
+    width: max-content;
+    padding: 4px;
+    box-shadow: 0 12px 25px #0005;
+}
+
+.app-control.meals-danger {
+    color: var(--app-alert-text);
+}
+
+.app-control.meals-danger:hover {
+    background: var(--app-alert-hover);
+}
+
+.meals-filters {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) clamp(112px, 30vw, 150px);
+    gap: 7px;
+}
+
+.meals-search {
+    position: relative;
+    min-width: 0;
+}
+
+.meals-search > svg {
+    position: absolute;
+    top: 50%;
+    left: 11px;
+    transform: translateY(-50%);
+    color: var(--app-muted);
+    pointer-events: none;
+}
+
+.meals-search .app-input {
+    padding-inline-start: 34px;
+}
+
+.meals-filters .app-input {
+    background: var(--app-panel);
+}
+
+.meals-filters select,
+.meals-message {
+    font-size: .875rem;
+}
+
+.meals-message {
+    color: var(--app-muted);
+}
+
+.meals-inventory {
+    overflow: hidden;
+}
+
+.meals-inventory table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.meals-inventory thead {
+    background: var(--app-raised);
+    color: var(--app-muted);
+}
+
+.meals-inventory thead th {
+    padding: 7px 8px;
+    text-align: right;
+    font-size: .75rem;
+    font-weight: 650;
+}
+
+.meals-inventory thead th:first-child {
+    padding-inline-start: 12px;
+    text-align: left;
+}
+
+.meals-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.meals-shortage-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 32px;
+    padding: 3px 8px;
+    margin-block: -4px;
+    color: var(--app-alert-text);
+    background: var(--app-alert-bg);
+    border: 1px solid var(--app-alert-line);
+    border-radius: 9px;
+}
+.meals-shortage-filter[aria-pressed="true"] { background: var(--app-alert-text); color: var(--app-alert-bg); }
+.meals-no-results { padding: 20px 10px; text-align: center; color: var(--app-muted); }
+.meals-no-results button { margin-top: 10px; }
+
+.meals-menu-column {
+    width: clamp(48px, 15vw, 86px);
+}
+
+.meals-stock-column {
+    width: clamp(88px, 24vw, 110px);
+}
+
+.meals-inventory tbody tr {
+    position: relative;
+    border-top: 1px solid var(--app-line);
+}
+
+.meals-inventory tbody tr:focus-within {
+    background: var(--app-raised);
+}
+
+@media (hover: hover) {
+    .meals-inventory tbody tr:hover {
+        background: var(--app-raised);
+    }
+}
+
+.meals-inventory tbody th {
+    padding: 0;
+}
+
+.meals-entry {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+    width: 100%;
+    min-height: 50px;
+    padding: 5px 8px 5px 12px;
+    text-align: left;
+}
+
+.meals-entry::after { content: ''; position: absolute; inset: 0; }
+
+.meals-entry:focus-visible {
+    outline-offset: -3px;
+}
+
+.meals-entry-name {
+    max-width: 100%;
+    font-size: .9375rem;
+    font-weight: 700;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+}
+
+.meals-entry-name svg {
+    display: inline-block;
+    margin-inline-start: 5px;
+    color: var(--app-accent);
+    vertical-align: -2px;
+}
+
+.meals-entry-type {
+    color: var(--app-muted);
+    font-size: .75rem;
+    font-weight: 500;
+    line-height: 1.2;
+}
+
+.meals-menu-value,
+.meals-stock-value {
+    padding: 5px 8px;
+    text-align: right;
+    font-size: .9375rem;
+    font-weight: 700;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+}
+
+.meals-menu-value {
+    color: var(--app-muted);
+}
+
+.meals-menu-value[data-planned="true"] {
+    color: var(--app-accent);
+}
+
+.meals-stock-value[data-shortage="true"] {
+    background: var(--app-alert-bg);
+    color: var(--app-alert-text);
+}
+
+.meals-stock-warning {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 3px;
+    margin-top: 2px;
+    font-size: .6875rem;
+    line-height: 1.2;
+}
+
+.meals-stock-warning svg {
+    flex: none;
+}
+
+.meals-recipe-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+@media (max-width: 400px) {
+    .meals-filters select { padding-inline: 5px; font-size: .8125rem; }
+    .meals-search > svg { display: none; }
+    .meals-search .app-input { padding-inline: 7px; }
+}

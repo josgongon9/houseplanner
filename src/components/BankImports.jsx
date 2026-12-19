@@ -1,15 +1,15 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, Pencil, Upload, Trash2, X } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { parseBankRows, bankCategoryOptions, bankEntryCategory, bankEntryKey, bankReportId, countOverlappingEntries, duplicateBankFileNameMessage, isBankExpense, normalizeBankFileName } from '../lib/bankImport';
 import { saveBankImport, removeBankImport, updateBankEntry } from '../lib/bankImportRepository';
+import { formatMoney as euro } from '../lib/money';
 
-const euro = value => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(value);
 const expenseCount = count => `${count} ${count === 1 ? 'gasto' : 'gastos'}`;
 const total = entries => entries.reduce((sum, entry) => sum + Math.round(entry.amount * 100), 0) / 100;
 const dateLabel = date => date.split('-').reverse().join('/');
-const buttonClass = 'min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl border border-slate-700 hover:bg-slate-800 disabled:opacity-40';
+const buttonClass = 'app-control';
 const categoryOrder = new Intl.Collator('es', { sensitivity: 'base' });
 const reimbursementCategory = { id: 'cm_reimbursement', name: 'Reembolso CM (no es gasto)' };
 const sortableColumns = [{ id: 'category', label: 'Categoría' }, { id: 'amount', label: 'Importe' }];
@@ -93,7 +93,7 @@ function EntriesTable({ entries, categories, isPreview, onCategoryChange, onDate
         direction: current?.column === column && current.direction === 'ascending' ? 'descending' : 'ascending',
     }));
 
-    return <div className="sm:max-h-[480px] sm:overflow-auto sm:rounded-xl sm:border sm:border-slate-700">
+    return <div className="sm:max-h-[min(480px,65dvh)] sm:overflow-auto sm:scroll-pt-12 sm:rounded-xl sm:border sm:border-slate-700">
         <table className="block sm:table w-full text-sm text-left"><thead className="block sm:table-header-group sm:sticky sm:top-0 bg-slate-900 text-slate-400"><tr className="grid grid-cols-[minmax(0,1fr)_auto] sm:table-row">
             <th scope="col" className="hidden p-3 sm:table-cell">Fecha</th>
             <th scope="col" className="hidden p-3 sm:table-cell">Concepto</th>
@@ -165,14 +165,18 @@ export default function BankImports({ householdId, userId, categories, reports, 
         return reports.some(report => normalizeBankFileName(report.fileName) === name);
     };
     const nameConflict = preview && hasFileName(preview.fileName);
-    const visibleError = error || loadError || (nameConflict ? duplicateBankFileNameMessage : '');
+    const unavailable = !householdId || !userId;
+    const visibleError = error || loadError || (unavailable ? 'Conecta un hogar para importar informes.' : nameConflict ? duplicateBankFileNameMessage : '');
     const overlap = preview ? countOverlappingEntries(preview.entries, reports) : 0;
-    const monthlyReports = reports.map(report => ({
-        report,
-        entries: report.entries.flatMap((entry, entryIndex) => entry.date.slice(0, 7) === month ? [{ ...entry, entryIndex }] : [])
-            .sort((a, b) => b.date.localeCompare(a.date))
-    })).filter(({ entries }) => entries.length > 0);
-    const monthlyExpenses = monthlyReports.flatMap(({ entries }) => entries.filter(isBankExpense));
+    const monthlyReports = useMemo(() => reports.map(report => {
+        const entries = [];
+        report.entries.forEach((entry, entryIndex) => {
+            if (entry.date.slice(0, 7) === month) entries.push({ ...entry, entryIndex });
+        });
+        entries.sort((a, b) => b.date.localeCompare(a.date));
+        return { report, entries };
+    }).filter(({ entries }) => entries.length > 0), [reports, month]);
+    const monthlyExpenses = useMemo(() => monthlyReports.flatMap(({ entries }) => entries.filter(isBankExpense)), [monthlyReports]);
     const monthLabel = format(parseISO(month), 'MMMM yyyy', { locale: es });
 
     const changeEntry = async (report, entry, changes) => {
@@ -226,13 +230,13 @@ export default function BankImports({ householdId, userId, categories, reports, 
         finally { setBusy(false); }
     };
 
-    return <section aria-label="Gastos de la cuenta común" className="min-w-0 space-y-5">
+    return <section aria-label="Gastos de la cuenta común" className="min-w-0 space-y-3">
         <div className="flex flex-wrap justify-between items-center gap-3"><h2 className="text-lg font-bold">Cuenta común</h2>
             <label className={`${buttonClass} flex items-center justify-center gap-2 focus-within:ring-2 focus-within:ring-emerald-400 ${busy || loading || loadError ? 'opacity-40' : 'cursor-pointer'}`}><Upload size={18} /> Importar BBVA
-                <input aria-label="Importar informe BBVA" className="sr-only" type="file" accept=".xlsx" disabled={busy || loading || !!loadError} onChange={readFile} />
+                <input aria-label="Importar informe BBVA" className="sr-only" type="file" accept=".xlsx" disabled={unavailable || busy || loading || !!loadError} onChange={readFile} />
             </label>
         </div>
-        {visibleError && <p role="alert" className="text-rose-300">{visibleError}</p>}
+        {visibleError && <p role="alert" className="app-alert-banner">{visibleError}</p>}
         {(busy || loading || message) && <p role="status" className="text-slate-400">{busy ? 'Procesando…' : loading ? 'Cargando…' : message}</p>}
         {preview && <div className="bg-surface p-3 sm:p-5 rounded-2xl border border-emerald-500/40 space-y-4">
             <div className="flex items-start justify-between gap-4"><div className="min-w-0"><h3 className="font-semibold break-all">{preview.fileName}</h3>
@@ -243,7 +247,7 @@ export default function BankImports({ householdId, userId, categories, reports, 
                 <button aria-label="Cancelar importación" disabled={busy} onClick={() => setPreview(null)} className={`${buttonClass} shrink-0`}><X size={18} /></button></div>
             <fieldset disabled={busy} className="min-w-0"><EntriesTable entries={preview.entries} categories={categories} isPreview onCategoryChange={(index, category) => setPreview({ ...preview, entries: preview.entries.map((entry, i) => i === index ? { ...entry, category } : entry) })} /></fieldset>
             {overlap > 0 && <label className="flex items-start gap-3 text-amber-300 text-sm"><input type="checkbox" className="mt-1 h-5 w-5 shrink-0 accent-emerald-500" checked={allowOverlap} disabled={busy} onChange={event => setAllowOverlap(event.target.checked)} />{overlap} movimientos coinciden con otros informes. Incluirlos de nuevo.</label>}
-            <button disabled={busy || loading || !!loadError || nameConflict || (overlap > 0 && !allowOverlap)} onClick={save} className="w-full sm:w-auto min-h-[44px] px-5 py-3 rounded-xl bg-emerald-500 text-white font-bold disabled:opacity-40">Importar informe</button>
+            <button disabled={unavailable || busy || loading || !!loadError || nameConflict || (overlap > 0 && !allowOverlap)} onClick={save} className="app-action w-full sm:w-auto">Importar informe</button>
         </div>}
         <div className="flex justify-between gap-2 text-sm text-slate-300"><span><span className="capitalize">{monthLabel}</span> · {expenseCount(monthlyExpenses.length)}</span><strong className="whitespace-nowrap">{euro(total(monthlyExpenses))}</strong></div>
         {!loading && !loadError && !monthlyReports.length && <p className="text-sm text-slate-400">Sin movimientos este mes</p>}

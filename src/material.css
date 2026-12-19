@@ -1,0 +1,416 @@
+/* Tonal surfaces and paired foregrounds for Material. */
+:root[data-palette=material][data-mode=claro] {
+    --app-bg: #f7f5fc;
+    --app-panel: #fff;
+    --app-raised: #efebf7;
+    --app-line: #e2ddec;
+    --app-text: #1d192b;
+    --app-muted: #565165;
+    --app-ink: #fff;
+    --ocean: #6142b8;
+    --garden: #006c61;
+    --sun: #954068;
+    --berry: #5443a5;
+    --primary-container: #e9deff;
+    --on-container: #37206f;
+    --secondary-container: #ffd9e7;
+    --tertiary-container: #c1f1e5;
+    --shadow: 0 1px 2px #33205212, 0 3px 8px #33205209;
+}
+:root[data-palette=material][data-mode=oscuro] {
+    --app-bg: #131119;
+    --app-panel: #211f2b;
+    --app-raised: #302d3e;
+    --app-line: #403c4e;
+    --app-text: #f3efff;
+    --app-muted: #c8c2d6;
+    --app-ink: #291451;
+    --ocean: #cfbcff;
+    --garden: #82dcc7;
+    --sun: #ffaed1;
+    --berry: #c4bdff;
+    --primary-container: #483575;
+    --on-container: #f1e9ff;
+    --secondary-container: #582a42;
+    --tertiary-container: #103f39;
+    --shadow: 0 2px 6px #0003;
+}
+
+:root[data-palette=material],
+[data-palette=material] .app-nav-link[data-section] {
+    --app-accent: var(--ocean);
+    --app-accent-bg: var(--primary-container);
+}
+[data-palette=material] body { font-family: Roboto, "Segoe UI", system-ui, sans-serif; }
+[data-palette=material] .app-nav {
+    background: var(--app-raised);
+    border: 0;
+}
+[data-palette=material] .app-brand-mark { border-radius: 50%; }
+[data-palette=material] .app-nav-link {
+    color: var(--app-muted);
+    border-radius: 32px;
+    font-weight: 500;
+}
+[data-palette=material] .app-nav-link svg { color: inherit; }
+[data-palette=material] .app-nav-link[aria-current=page] {
+    background: var(--primary-container);
+    color: var(--on-container);
+    border-color: transparent;
+    font-weight: 700;
+}
+[data-palette=material] .app-nav-link:hover:not([aria-current]) { background: var(--app-panel); }
+@media (max-width: 959px) {
+    [data-palette=material] .app-nav {
+        width: 100%;
+        bottom: 0;
+        border-radius: 0;
+        padding: 6px 2px max(6px, env(safe-area-inset-bottom));
+        box-shadow: 0 -2px 12px #160f290a;
+    }
+    [data-palette=material] .app-nav-link[aria-current=page] { background: transparent; }
+    [data-palette=material] .app-nav-link svg {
+        height: 30px;
+        width: min(56px, 100%);
+        padding-block: 4px;
+        border-radius: 20px;
+    }
+    [data-palette=material] .app-nav-link[aria-current=page] svg { background: var(--primary-container); }
+    [data-palette=material] .app-content { padding-bottom: calc(78px + env(safe-area-inset-bottom)); }
+}
+
+[data-palette=material] :is(.app-page, .plan) { gap: 16px; padding-top: 20px; }
+[data-palette=material] :is(.app-page-title, .plan-period-heading h1, .plan-day-heading h2) {
+    font-weight: 600;
+    letter-spacing: -.02em;
+}
+[data-palette=material] :is(.app-panel, .plan-panel, .plan-day-card, .house-inventory, .house-stats, .login-card) {
+    border-radius: 22px;
+    border-color: transparent;
+    box-shadow: var(--shadow);
+}
+[data-palette=material] :is(.app-dialog, .house-dialog, .plan-dialog) {
+    background: var(--app-panel);
+    border-radius: 28px;
+    border-color: transparent;
+    box-shadow: 0 12px 48px #10092538;
+}
+[data-palette=material] :is(.app-action, .house-page button.house-primary, .app-control, .app-period, .plan-tool, .meals-shortage-filter) {
+    border-radius: 28px;
+    font-weight: 600;
+}
+[data-palette=material] :is(.app-action, .house-page button.house-primary) { box-shadow: var(--shadow); }
+[data-palette=material] :is(.app-subnav, .plan-toggle) {
+    background: var(--app-raised);
+    border-color: transparent;
+    border-radius: 28px;
+}
+[data-palette=material] :is(.app-subnav, .plan-toggle) > button {
+    border-radius: 28px;
+    font-weight: 550;
+}
+[data-palette=material] :is(.app-subnav, .plan-toggle) > button[aria-pressed=true] {
+    background: var(--primary-container);
+    color: var(--on-container);
+    font-weight: 700;
+}
+[data-palette=material] :is(.app-input, .house-filters input, .house-filters select) {
+    border-radius: 14px;
+    border-color: transparent;
+    background: var(--app-raised);
+}
+[data-palette=material] .meals-search input { border-radius: 28px; }
+[data-palette=material] :is(input, textarea)::placeholder { color: var(--app-muted); }
+[data-palette=material] :is(.meals-inventory thead, .house-table-head) {
+    background: var(--primary-container);
+    color: var(--on-container);
+}
+[data-palette=material] .meals-inventory thead th { padding-block: 13px; }
+[data-palette=material] .meals-entry { gap: 5px; padding: 10px 6px 10px 14px; }
+[data-palette=material] .meals-entry-name { font-weight: 600; }
+[data-palette=material] .meals-entry-type {
+    background: var(--tertiary-container);
+    color: var(--garden);
+    border-radius: 12px;
+    font-weight: 600;
+    padding: 3px 9px;
+}
+[data-palette=material] .meals-entry-type[data-turn=lunch] {
+    background: var(--secondary-container);
+    color: var(--sun);
+}
+[data-palette=material] .meals-entry-type[data-turn=dinner] {
+    background: var(--primary-container);
+    color: var(--on-container);
+}
+[data-palette=material] .meals-stock-value[data-shortage=false] { color: var(--garden); }
+[data-palette=material] .meals-stock-value[data-shortage=true] { background: transparent; }
+[data-palette=material] .meals-stock-warning { padding: 4px; background: var(--app-alert-bg); border-radius: 10px; }
+[data-palette=material] .expense-row { padding-block: 13px; }
+[data-palette=material] .house-stat[data-tone=positive] { background: var(--tertiary-container); }
+
+[data-palette=material] .plan-day-card[data-today=true] {
+    background: var(--primary-container);
+    color: var(--on-container);
+    border: none;
+    border-radius: 28px;
+}
+[data-palette=material] .plan-day-card[data-today=true] .plan-meal:not([data-warning=true], [data-empty=true], :hover) {
+    background: var(--app-panel);
+    border-color: transparent;
+}
+[data-palette=material] .plan-today { border-radius: 16px; padding-inline: 12px; }
+[data-palette=material] .plan-meal { border-radius: 16px; padding: 10px; }
+[data-palette=material] .plan-meal[data-turn=dinner] { --turn: var(--garden); }
+[data-palette=material] .plan-meal:not([data-empty=true], [data-warning=true], :hover) {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--secondary-container) 55%, var(--app-panel));
+}
+[data-palette=material] .plan-meal[data-turn=dinner]:not([data-empty=true], [data-warning=true], :hover) {
+    background: color-mix(in srgb, var(--tertiary-container) 58%, var(--app-panel));
+}
+[data-palette=material] .plan-toolbar .plan-gap-action {
+    color: var(--app-ink);
+    background: var(--app-accent);
+}
+[data-palette=material] .plan-toolbar .plan-gap-action:hover {
+    background: color-mix(in srgb, var(--app-accent) 90%, var(--app-text));
+    box-shadow: var(--shadow);
+}
+
+/* Keep the active sheet scrollable without also moving the page beneath it. */
+body:has(.house-overlay) { overflow: hidden; }
+.house-dialog { overscroll-behavior: contain; }
+[data-palette=material] :is(.plan-editor-header, .plan-editor-footer) {
+    position: relative;
+    background: var(--app-panel);
+    flex-shrink: 0;
+    z-index: 1;
+}
+
+@media (max-width: 959px) {
+    html[data-palette=material] {
+        --mobile-nav-space: calc(74px + env(safe-area-inset-bottom));
+        scroll-padding-bottom: var(--mobile-nav-space);
+    }
+    [data-palette=material] .finance-save-dock { bottom: var(--mobile-nav-space); }
+    [data-palette=material] .app-nav-link { font-size: clamp(.65rem, 3vw, .78rem); }
+    [data-palette=material] .app-subnav > button { min-height: 44px; }
+    [data-palette=material] .app-page :is(input:not([type=checkbox], [type=radio]), textarea),
+    [data-palette=material] .plan-portions input { font-size: 1rem; }
+    [data-palette=material] .plan-portions button { width: 40px; }
+    [data-palette=material] .app-input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
+}
+
+@media (max-width: 639px) {
+    [data-palette=material] :is(.app-page, .plan) {
+        gap: 12px;
+        padding-top: max(12px, env(safe-area-inset-top));
+    }
+    [data-palette=material] .meals-stock-column { width: 96px; }
+    [data-palette=material] .meals-stock-warning {
+        justify-content: center;
+        margin-left: auto;
+        width: fit-content;
+        padding: 4px 5px;
+        line-height: 1.25;
+    }
+    [data-palette=material] .meals-stock-value { padding-inline: 3px 8px; }
+    [data-palette=material] .meals-shortage-filter { min-height: 38px; }
+    [data-palette=material] .house-stat strong { overflow-wrap: anywhere; }
+    [data-palette=material] .house-filters select { padding-inline: 6px; }
+    [data-palette=material] .finance-lines { overflow: hidden; }
+    [data-palette=material] .app-dialog input { min-width: 0; }
+}
+
+@media (max-width: 520px) {
+    [data-palette=material] :is(.app-dialog, .plan-dialog) {
+        border-radius: 24px 24px 0 0;
+        border-width: 0;
+        max-height: 92dvh;
+    }
+    [data-palette=material] .plan-editor { max-height: 92dvh; }
+    [data-palette=material] .house-overlay { align-items: flex-end; padding: 0; }
+    [data-palette=material] .house-dialog {
+        max-height: 92dvh;
+        border-radius: 24px 24px 0 0;
+        padding: 0 16px max(16px, env(safe-area-inset-bottom));
+        gap: 12px;
+    }
+    [data-palette=material] .house-dialog > .house-section-heading {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--app-panel);
+        padding-block: 12px;
+    }
+    [data-palette=material] .house-dialog > h2:first-child { padding-top: 20px; }
+    [data-palette=material] .house-category-confirm { bottom: calc(-1 * max(16px, env(safe-area-inset-bottom))); }
+    [data-palette=material] .house-dialog { scroll-padding-top: 74px; }
+}
+
+@media (max-width: 419px) {
+    [data-palette=material] .finance-stats > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+    [data-palette=material] .meals-header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 9px;
+    }
+    [data-palette=material] .meals-header h1 {
+        position: static;
+        width: auto;
+        height: auto;
+        clip: auto;
+        margin: 0;
+    }
+    [data-palette=material] .meals-actions { grid-column: 2; grid-row: 1; }
+    [data-palette=material] .meals-header .app-action span { display: inline; }
+    [data-palette=material] .meals-filters {
+        grid-column: 1 / -1;
+        grid-template-columns: minmax(0, 1fr) 126px;
+    }
+    [data-palette=material] .meals-filters select { font-size: .9rem; }
+    [data-palette=material] .meals-search > svg { display: block; }
+    [data-palette=material] .meals-search .app-input { padding-inline-start: 34px; }
+    [data-palette=material] .plan-day-card { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+    [data-palette=material] .plan-day-heading { padding: 2px 4px; }
+    [data-palette=material] .plan-meal { padding: 8px; border-radius: 13px; }
+    [data-palette=material] .plan-meal :is(.plan-meal-ready, .app-alert-tag) { margin-top: auto; }
+    [data-palette=material] .plan-meal .app-alert-tag { padding: 0; border: 0; }
+}
+
+@media (max-width: 359px) {
+    .plan-status-detail { display: none; }
+    [data-palette=material] .plan-editor-selection-row { flex-wrap: wrap; }
+    [data-palette=material] .plan-editor-selection-row > span { flex-basis: 100%; }
+    [data-palette=material] .plan-portions { margin-right: auto; }
+    [data-palette=material] .appearance-modes > button { padding-inline: 3px; }
+    [data-palette=material] .expense-editor-fields { flex-direction: column; gap: 12px; }
+    [data-palette=material] .expense-editor-fields > div { width: 100%; }
+}
+
+@media (max-height: 480px) and (max-width: 959px) {
+    [data-palette=material] :is(.app-dialog, .plan-dialog, .plan-editor, .house-dialog) {
+        max-height: calc(100dvh - 24px);
+    }
+    [data-palette=material] :is(.plan-editor-header, .app-dialog-header) { padding-block: 6px; }
+    [data-palette=material] .plan-editor-footer { padding-block: 6px max(6px, env(safe-area-inset-bottom)); }
+    [data-palette=material] .app-nav {
+        padding-inline: max(4px, env(safe-area-inset-left)) max(4px, env(safe-area-inset-right));
+    }
+    [data-palette=material] .app-content {
+        padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    }
+}
+
+/* Tablet landscape: retain labels while leaving space for the main tables. */
+@media (min-width: 960px) and (max-width: 1199px) {
+    [data-palette=material] .app-layout { grid-template-columns: 96px minmax(0, 1fr); }
+    [data-palette=material] .app-nav { padding-inline: 8px; gap: 5px; }
+    [data-palette=material] .app-nav-brand { justify-content: center; margin-bottom: 8px; }
+    [data-palette=material] .app-nav-brand > span:last-child { display: none; }
+    [data-palette=material] .app-nav-link {
+        flex-direction: column;
+        justify-content: center;
+        gap: 4px;
+        min-height: 62px;
+        padding: 6px 0;
+        font-size: .75rem;
+        border-radius: 20px;
+    }
+}
+
+@media (min-width: 640px) {
+    [data-palette=material] :is(.app-page, .plan) {
+        padding-inline: clamp(20px, 2.5vw, 32px);
+        padding-top: max(24px, env(safe-area-inset-top));
+    }
+    [data-palette=material] .app-page-title { font-size: 1.5rem; }
+    [data-palette=material] .app-action:not(.w-full) { padding-inline: 17px; }
+    [data-palette=material] :is(.app-subnav, .plan-toggle) > button { font-size: .875rem; }
+    [data-palette=material] .app-subnav > button:not([aria-pressed=true]):hover,
+    [data-palette=material] .plan-toggle > button:not([aria-pressed=true]):hover {
+        background: var(--app-panel);
+        color: var(--app-text);
+    }
+    [data-palette=material] .app-nav-link:hover:not([aria-current]) { color: var(--app-text); }
+    [data-palette=material] .app-nav-link[aria-current=page] svg { stroke-width: 2.5; }
+    [data-palette=material] .plan { container-type: inline-size; }
+    [data-palette=material] .plan-week-grid { gap: 16px; }
+    [data-palette=material] .plan-day-card:not([data-today=true]) { padding: 12px; gap: 10px; }
+    [data-palette=material] .plan-meals { gap: 10px; }
+    [data-palette=material] .plan-meal { min-height: 72px; }
+    [data-palette=material] .plan-meal-name { font-size: .9375rem; }
+    [data-palette=material] .house-stat { padding: 12px 14px; gap: 6px; }
+    [data-palette=material] .house-card { border-radius: 22px; box-shadow: var(--shadow); border-color: transparent; padding: 16px; }
+    [data-palette=material] .house-page .house-actions button { border-radius: 50%; width: 44px; }
+    [data-palette=material] .house-item:hover { background: var(--app-raised); }
+    [data-palette=material] .meals-inventory :is(.meals-entry, thead th:first-child) { padding-inline-start: 18px; }
+    [data-palette=material] .meals-inventory :is(.meals-stock-column, .meals-stock-value) { padding-right: 18px; }
+    [data-palette=material] .meals-stock-column { width: 126px; }
+    [data-palette=material] .meals-stock-warning { width: fit-content; margin-left: auto; padding-inline: 8px; }
+    [data-palette=material] .expense-row { padding-inline: 18px; gap: 12px; }
+    [data-palette=material] .expense-period { container-type: inline-size; }
+    [data-palette=material] .expense-charts { container-type: inline-size; }
+    [data-palette=material] .expense-chart { align-self: stretch; padding: 16px; }
+    [data-palette=material] .expense-chart li + li { border-top: 1px solid var(--app-line); }
+    [data-palette=material] .finance-movement-list li:not(:has(.finance-movement-meta)) {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 24px;
+    }
+    [data-palette=material] .finance-distribution {
+        display: grid;
+        gap: 16px;
+        padding: 16px;
+    }
+    [data-palette=material] .finance-distribution > * { margin-top: 0; }
+    [data-palette=material] .finance-distribution > button { justify-self: start; }
+    [data-palette=material] .finance-distribution figure li > div[aria-hidden] { background: var(--app-raised); }
+    [data-palette=material] .finance-page { container-type: inline-size; }
+    [data-palette=material] .app-panel.divide-y > * + * { border-color: var(--app-line); }
+}
+
+@container (min-width: 930px) {
+    [data-palette=material] .plan-toolbar:has(.plan-status) {
+        display: grid;
+        grid-template-columns: 282px minmax(0, 1fr) auto;
+        align-items: center;
+        padding: 12px;
+        gap: 16px;
+    }
+    [data-palette=material] .plan-toolbar:has(.plan-status) .plan-toolbar-main { display: contents; }
+    [data-palette=material] .plan-status {
+        grid-column: 2;
+        grid-row: 1;
+        justify-content: center;
+        gap: 12px;
+        border-top: 0;
+        border-inline: 1px solid var(--app-line);
+        padding-inline: 12px;
+    }
+    [data-palette=material] .finance-distribution {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        align-items: start;
+        column-gap: 24px;
+    }
+    [data-palette=material] .finance-distribution > :first-child { grid-column: 1 / -1; }
+    [data-palette=material] .finance-distribution figure { grid-template-columns: 1fr; grid-row: span 2; }
+    [data-palette=material] .finance-distribution > button { grid-column: 2; }
+}
+
+@container (max-width: 345px) {
+    [data-palette=material] .expense-period-info { flex-direction: column; gap: 1px; }
+    [data-palette=material] .expense-date { min-height: 0; font-size: .875rem; }
+    [data-palette=material] .expense-total > span:first-child { font-size: .8125rem; }
+}
+
+@container (min-width: 962px) {
+    [data-palette=material] .expense-chart {
+        display: grid;
+        grid-template-columns: 158px minmax(0, 1fr);
+        grid-template-rows: auto 1fr;
+        align-items: center;
+        gap: 12px;
+    }
+    [data-palette=material] .expense-chart h3 { grid-column: 1 / -1; }
+}

@@ -1,59 +1,78 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import {
-    db, auth, googleProvider, signInWithPopup, signInWithRedirect, signOut, onAuthStateChanged,
+    db, auth, googleProvider, signInWithPopup, signOut, onAuthStateChanged,
     collection, addDoc, updateDoc, setDoc, deleteDoc, doc, onSnapshot, getDoc, getDocs,
-    query, orderBy, where, serverTimestamp, runTransaction, writeBatch
+    query, where, runTransaction, writeBatch
 } from "../lib/firebase";
 
 import { generateDueRecurringExpenses } from '../lib/recurringExpenses';
 import { editExpenseRecord, deleteExpenseRecord, editRecurringRecord, savePersonalSettlement } from '../lib/expenseRepository';
 import { DEFAULT_HOUSE_STATS_CATEGORIES, expenseCategories, OTHER_EXPENSE_CATEGORY } from '../lib/expenseCategories';
 import { clearMealStock } from '../lib/mealStockRepository';
+import { queryRows } from '../lib/queryRows';
+import useExpenseHistory from '../hooks/useExpenseHistory';
 import useRecurringSchedule from '../hooks/useRecurringSchedule';
 
-const StoreContext = createContext();
+export const StoreContext = createContext();
 
 export const useStore = () => useContext(StoreContext);
 
-export const StoreProvider = ({ children }) => {
+export const StoreProvider = ({ children, expensesOpen = true }) => {
     const [user, setUser] = useState(null);
     const [userData, setUserData] = useState(null); // Full user profile including settings
     const [userRole, setUserRole] = useState(null);
     const [household, setHousehold] = useState(null); // { id, name, code, createdBy }
-    const [householdMembers, setHouseholdMembers] = useState([]); // Array of user profiles
+    const history = useExpenseHistory(user?.uid, household?.id, expensesOpen);
+    const { expenses, householdMembers } = history;
 
     // Data tied to the household
     const [meals, setMeals] = useState([]);
     const [menu, setMenu] = useState({});
-    const [expenses, setExpenses] = useState([]); // New Module
     const [recurringExpenses, setRecurringExpenses] = useState([]); // Recurring expense rules
 
     const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
 
     // Listener Ref to avoid leaks when switching households
     const householdListenerRef = useRef(null);
+    const subscribedHousehold = useRef(null);
+
+    const stopHouseholdListener = () => {
+        householdListenerRef.current?.();
+        householdListenerRef.current = null;
+        subscribedHousehold.current = null;
+    };
     const userListenerRef = useRef(null);
+    const clearHousehold = () => {
+        setHousehold(null);
+        setMeals([]);
+        setMenu({});
+        setRecurringExpenses([]);
+    };
+
+    const failLoading = message => {
+        stopHouseholdListener();
+        clearHousehold();
+        setLoadError(message);
+        setIsLoading(false);
+    };
 
     // 1. Authentication & Profile Sync
     useEffect(() => {
         if (!auth) { setIsLoading(false); return; }
 
-        const unsubscribeAuth = onAuthStateChanged(auth, async (currentUser) => {
+        const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
+            userListenerRef.current?.();
+            userListenerRef.current = null;
+            stopHouseholdListener();
+            clearHousehold();
+            setLoadError('');
+            setIsLoading(Boolean(currentUser));
+            setUserData(null);
+            setUserRole(null);
             setUser(currentUser);
-            if (!currentUser) {
-                setUserData(null);
-                setHousehold(null);
-                setHouseholdMembers([]);
-                setMeals([]);
-                setMenu({});
-                setExpenses([]);
-                setRecurringExpenses([]);
-                setUserRole(null);
-                setIsLoading(false);
-                if (userListenerRef.current) userListenerRef.current();
-            } else {
+            if (currentUser) {
                 // Real-time listener for User Profile
-                if (userListenerRef.current) userListenerRef.current();
                 userListenerRef.current = onSnapshot(doc(db, "users", currentUser.uid), (docSnap) => {
                     if (docSnap.exists()) {
                         const data = docSnap.data();
@@ -61,10 +80,12 @@ export const StoreProvider = ({ children }) => {
                         setUserRole(data.role || 'user');
 
                         // Handle Household connection
-                        if (data.householdId && (!household || household.id !== data.householdId)) {
+                        if (data.householdId) {
                             fetchHousehold(data.householdId);
-                        } else if (!data.householdId) {
-                            setHousehold(null);
+                        } else {
+                            stopHouseholdListener();
+                            clearHousehold();
+                            setLoadError('');
                             setIsLoading(false);
                         }
                     } else {
@@ -75,40 +96,48 @@ export const StoreProvider = ({ children }) => {
                             photoURL: currentUser.photoURL,
                             role: 'user',
                             createdAt: new Date().toISOString()
+                        }).catch(() => {
+                            if (auth.currentUser?.uid === currentUser.uid) failLoading('No se pudo crear tu perfil.');
                         });
                     }
                 }, (error) => {
                     console.error("Error fetching user", error);
-                    setIsLoading(false);
+                    failLoading('No se pudo cargar tu perfil.');
                 });
             }
         });
 
         return () => {
             unsubscribeAuth();
+            stopHouseholdListener();
             if (userListenerRef.current) userListenerRef.current();
         };
     }, []);
 
     // Helper: Fetch Household Details
     const fetchHousehold = (householdId) => {
-        // Cleanup previous listener if exists
-        if (householdListenerRef.current) {
-            householdListenerRef.current();
-            householdListenerRef.current = null;
-        }
+        if (subscribedHousehold.current === householdId) return;
+        stopHouseholdListener();
+        clearHousehold();
+        setLoadError('');
+        setIsLoading(true);
+        subscribedHousehold.current = householdId;
 
         // We set up a listener for the household itself (in case name changes etc)
         householdListenerRef.current = onSnapshot(doc(db, "households", householdId), (doc) => {
+            if (subscribedHousehold.current !== householdId) return;
             if (doc.exists()) {
                 // Casa subscribes independently; its writes must not restart meal/expense effects.
-                const householdData = { id: doc.id, ...doc.data() };
+                const householdData = { ...doc.data(), id: doc.id };
                 delete householdData.houseModule;
                 delete householdData.bankImportNames;
                 setHousehold(previous => JSON.stringify(previous) === JSON.stringify(householdData) ? previous : householdData);
             } else {
-                setHousehold(null); // Should handle "removed from home" scenario here
+                clearHousehold();
+                setIsLoading(false);
             }
+        }, () => {
+            if (subscribedHousehold.current === householdId) failLoading('No se pudo cargar tu hogar.');
         });
     };
 
@@ -118,86 +147,60 @@ export const StoreProvider = ({ children }) => {
 
         // A. Meals (Filtered by Household)
         const qMeals = query(collection(db, "meals"), where("householdId", "==", household.id));
-        const unsubMeals = onSnapshot(qMeals, (snapshot) => {
-            setMeals(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
+        const unsubMeals = onSnapshot(qMeals, queryRows(setMeals));
 
         // B. Menu (Filtered by Household)
         const qMenu = query(collection(db, "menu"), where("householdId", "==", household.id));
-        const unsubMenu = onSnapshot(qMenu, (snapshot) => {
-            const menuData = {};
-            snapshot.docs.forEach(d => {
-                const compositeKey = d.id;
-                const localKey = compositeKey.replace(`${household.id}_`, '');
-                // Store the entire data object to support both formats
-                menuData[localKey] = d.data();
-            });
+        const menuKey = d => d.id.replace(`${household.id}_`, '');
+        let menuData;
+        let stockChecked = false;
+        const unsubMenu = onSnapshot(qMenu, { includeMetadataChanges: true }, (snapshot) => {
+            // Wait for the first server snapshot, even when it only confirms the cache.
+            if (!stockChecked && !snapshot.metadata.fromCache) {
+                stockChecked = true;
+                processPassedDays(snapshot.docs);
+            }
+            if (!menuData) {
+                menuData = Object.fromEntries(snapshot.docs.map(d => [menuKey(d), d.data()]));
+            } else {
+                const changes = snapshot.docChanges();
+                if (!changes.length) return;
+                menuData = { ...menuData };
+                for (const { type, doc } of changes) {
+                    if (type === 'removed') delete menuData[menuKey(doc)];
+                    else menuData[menuKey(doc)] = doc.data();
+                }
+            }
             setMenu(menuData);
         });
 
-        // C. Expenses (New Module)
-        const qExpenses = query(collection(db, "expenses"), where("householdId", "==", household.id), orderBy("date", "desc"));
-        const unsubExpenses = onSnapshot(qExpenses, (snapshot) => {
-            setExpenses(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
-
-        // C2. Recurring Expenses
+        // Rules still run on schedule, even before anyone visits Gastos.
         const qRecurring = query(collection(db, "recurringExpenses"), where("householdId", "==", household.id));
-        const unsubRecurring = onSnapshot(qRecurring, (snapshot) => {
-            setRecurringExpenses(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
-
-        // D. Household Members (Fetch profiles)
-        const qMembers = query(collection(db, "users"), where("householdId", "==", household.id));
-        const unsubMembers = onSnapshot(qMembers, (snapshot) => {
-            setHouseholdMembers(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
+        const unsubRecurring = onSnapshot(qRecurring, queryRows(setRecurringExpenses));
 
         setIsLoading(false);
-
-        // E. Process past days to update stock
-        processPassedDays();
 
         return () => {
             unsubMeals();
             unsubMenu();
-            unsubExpenses();
             unsubRecurring();
-            unsubMembers();
         };
-    }, [household]); // Re-run if household changes
+    }, [household?.id, user?.uid]);
 
     // Process passed days to automatically reduce stock
-    const processPassedDays = async () => {
+    const processPassedDays = async (menuDocs) => {
         if (!user || !household) return;
 
         try {
             const today = new Date();
             today.setHours(0, 0, 0, 0);
 
-            // Get all menu entries for this household
-            const menuQuery = query(
-                collection(db, "menu"),
-                where("householdId", "==", household.id)
-            );
-            const menuSnapshot = await getDocs(menuQuery);
-
-            // Get all meals to build a map
-            const mealsQuery = query(
-                collection(db, "meals"),
-                where("householdId", "==", household.id)
-            );
-            const mealsSnapshot = await getDocs(mealsQuery);
-            const mealsMap = {};
-            mealsSnapshot.docs.forEach(doc => {
-                mealsMap[doc.id] = { id: doc.id, ...doc.data() };
-            });
-
             let processedCount = 0;
 
             // Process each menu entry using transactions (prevents race conditions)
-            for (const menuDoc of menuSnapshot.docs) {
+            for (const menuDoc of menuDocs) {
                 const menuData = menuDoc.data();
+                if (menuData.processed) continue;
                 const menuDate = new Date(menuData.date);
                 menuDate.setHours(0, 0, 0, 0);
 
@@ -291,7 +294,6 @@ export const StoreProvider = ({ children }) => {
 
         // Update User
         await updateDoc(doc(db, "users", user.uid), { householdId: newHomeRef.id });
-        fetchHousehold(newHomeRef.id);
     };
 
     const joinHousehold = async (code) => {
@@ -316,8 +318,6 @@ export const StoreProvider = ({ children }) => {
         // Update User profile
         await updateDoc(doc(db, "users", user.uid), { householdId: householdDoc.id });
 
-        // Force refresh
-        fetchHousehold(householdDoc.id);
     };
 
     const addMeal = async (name, type, quantity) => {
@@ -392,10 +392,8 @@ export const StoreProvider = ({ children }) => {
 
     const switchHousehold = async (targetHouseholdId) => {
         if (!user) return;
-        // Verify (optimistic) and update
+        // The profile subscription is the single source of the active household.
         await updateDoc(doc(db, "users", user.uid), { householdId: targetHouseholdId });
-        // Manually switch context
-        fetchHousehold(targetHouseholdId);
     };
 
     const leaveHousehold = async (householdId) => {
@@ -471,10 +469,10 @@ export const StoreProvider = ({ children }) => {
 
     const generateRecurringExpenses = useCallback(async (monthDate = new Date()) => {
         if (!user?.uid || !household?.id) return;
-        await generateDueRecurringExpenses(household.id, monthDate);
-    }, [user?.uid, household?.id]);
+        await generateDueRecurringExpenses(household.id, monthDate, new Date(), recurringExpenses);
+    }, [user?.uid, household?.id, recurringExpenses]);
 
-    useRecurringSchedule(generateRecurringExpenses, Boolean(user?.uid && household?.id), recurringExpenses);
+    useRecurringSchedule(generateRecurringExpenses, Boolean(user?.uid && household?.id && recurringExpenses.length), recurringExpenses);
 
     const addExpenseCategory = async (name, icon) => {
         if (!user || !household) return;
@@ -653,9 +651,9 @@ export const StoreProvider = ({ children }) => {
 
     return (
         <StoreContext.Provider value={{
-            user, userData, userRole, household, householdMembers, login, logout,
+            user, userData, userRole, household, ...history, login, logout,
             createHousehold, joinHousehold,
-            meals, menu, expenses, recurringExpenses,
+            meals, menu, recurringExpenses,
             addMeal, updateMealStock, clearStocks, updateMeal, deleteMeal, setMenuItem, addExpense, updateExpense, deleteExpense, recordPersonalSettlement,
             addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, generateRecurringExpenses,
             addExpenseCategory, deleteExpenseCategory, updateAllExpenseCategories, updateHouseStatsCategories, updateHouseStatsPeriod, updateHouseStatsCategoryColor, updateHouseStatsPersons,
@@ -665,7 +663,7 @@ export const StoreProvider = ({ children }) => {
             adminAddUserToHousehold, adminCreateHousehold, adminUpdateHousehold, adminSwitchHousehold, adminCreateGhostUser,
             adminDeleteUser, adminDeleteHousehold,
             toggleFinanceModule, toggleHouseModule,
-            isLoading
+            isLoading, loadError
         }}>
             {children}
         </StoreContext.Provider>

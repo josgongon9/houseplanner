@@ -21,6 +21,8 @@ describe('Interfaz Casa', () => {
         expect(screen.queryByText('Mesa')).not.toBeInTheDocument();
         expect(screen.getByText('Silla')).toBeInTheDocument();
         expect(screen.getByLabelText('Estado')).toHaveClass('house-have');
+        fireEvent.click(screen.getByRole('button', { name: 'Quitar filtros' }));
+        expect(screen.getAllByRole('article')).toHaveLength(2);
     });
     it('exige precio real al comprar y deja de exigirlo al cambiar a pendiente', () => {
         render(<HousePanel householdId="home" />);

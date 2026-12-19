@@ -1,105 +1,107 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { StoreProvider, useStore } from './context/StoreContext';
-import BottomNav from './components/BottomNav';
-import Planner from './pages/Planner';
-import Meals from './pages/Meals';
-import Admin from './pages/Admin';
-import Login from './pages/Login';
-import Expenses from './pages/Expenses';
-import HouseholdSetup from './pages/HouseholdSetup';
-import Profile from './pages/Profile';
-import Finances from './pages/Finances';
-import House from './pages/House';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
+import { StoreProvider, useStore } from './context/StoreContext';
+import { DeviceTheme } from './context/Theme';
+import BottomNav from './components/BottomNav';
+import Login from './pages/Login';
+import { LeavePageWarning } from './hooks/useLeavePageWarning';
 
-const ProtectedRoute = ({ children, requireAdmin, requireAuth = true }) => {
-    const { user, userRole, household, isLoading } = useStore();
+const Planner = lazy(() => import('./pages/Planner'));
+const Meals = lazy(() => import('./pages/Meals'));
+const Admin = lazy(() => import('./pages/Admin'));
+const Expenses = lazy(() => import('./pages/Expenses'));
+const HouseholdSetup = lazy(() => import('./pages/HouseholdSetup'));
+const Profile = lazy(() => import('./pages/Profile'));
+const Finances = lazy(() => import('./pages/Finances'));
+const House = lazy(() => import('./pages/House'));
+const PlannerPreview = import.meta.env.DEV ? lazy(() => import('./dev/PlannerPreview')) : null;
 
-    if (isLoading) {
-        return (
-            <div className="min-h-screen flex items-center justify-center bg-background">
-                <Loader2 className="animate-spin text-primary" size={48} />
-            </div>
-        );
-    }
-
-    if (requireAuth && !user) {
-        return <Login />;
-    }
-
-    // New check: If user is logged in but has no household, force them to setup
-    // Exception: If they are already ON the setup page, don't redirect (infinite loop)
-    // We handle this by checking if the child is HouseholdSetup? No, router handles path.
-    // We'll let the router handle the path, but inside App we need to control this flow.
-    // Easier approach: If !household, return HouseholdSetup directly unless it's the admin page maybe?
-    // No, even admins need a home (or we give them a bypass, but let's keep it simple).
-
-    if (requireAuth && user && !household) {
-        // If we are already trying to render HouseholdSetup, allow it.
-        // But children is an element...
-        // Let's create a specific Route wrapper for this logic or handle it in the component Return.
-        return <HouseholdSetup />;
-    }
-
-    if (requireAdmin && userRole !== 'admin') {
-        return <Navigate to="/" />;
-    }
-
+function Loading({ fullScreen = false }) {
     return (
-        <>
-            <div className={!requireAdmin ? "pb-20" : ""}>
-                {children}
-            </div>
-            {!requireAdmin && <BottomNav />}
-        </>
-    );
-};
-
-function App() {
-    return (
-        <div className="min-h-screen bg-background text-slate-100">
-            <BrowserRouter>
-                <StoreProvider>
-                    <div className="w-full max-w-7xl mx-auto min-h-screen bg-background shadow-xl border-x border-slate-800/50">
-                        <Routes>
-                            <Route path="/" element={
-                                <ProtectedRoute>
-                                    <Planner />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/meals" element={
-                                <ProtectedRoute>
-                                    <Meals />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/expenses" element={
-                                <ProtectedRoute>
-                                    <Expenses />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/profile" element={
-                                <ProtectedRoute>
-                                    <Profile />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/finances" element={
-                                <ProtectedRoute>
-                                    <Finances />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/house" element={<ProtectedRoute><House /></ProtectedRoute>} />
-                            <Route path="/admin" element={
-                                <ProtectedRoute requireAdmin>
-                                    <Admin />
-                                </ProtectedRoute>
-                            } />
-                        </Routes>
-                    </div>
-                </StoreProvider>
-            </BrowserRouter>
+        <div className={fullScreen ? 'app-loading app-loading--full' : 'app-loading'} role="status">
+            <Loader2 className="animate-spin" size={22} />
+            <span>Cargando…</span>
         </div>
     );
 }
 
-export default App;
+function ProtectedRoute({ requireAdmin = false }) {
+    const { user, userRole, household, isLoading, loadError, logout } = useStore();
+
+    if (isLoading) return <Loading fullScreen />;
+    if (!user) return <Login />;
+    if (loadError) return <main className="app-setup">
+        <section className="app-panel">
+            <p role="alert" className="app-alert-banner">{loadError}</p>
+            <button type="button" className="app-action" onClick={() => window.location.reload()}>Reintentar</button>
+            <button type="button" className="app-control" onClick={logout}>Cerrar sesión</button>
+        </section>
+    </main>;
+    if (!household) {
+        return <Suspense fallback={<Loading fullScreen />}><HouseholdSetup /></Suspense>;
+    }
+    if (requireAdmin && userRole !== 'admin') return <Navigate to="/" replace />;
+
+    return <AppLayout><Outlet /></AppLayout>;
+}
+
+export function AppLayout({ children }) {
+    const { pathname } = useLocation();
+    const [exitWarning, setExitWarning] = useState('');
+
+    useEffect(() => {
+        if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+    }, [pathname]);
+
+    return (
+        <div className="app-layout">
+            <BottomNav exitWarning={exitWarning} />
+            <div className="app-content">
+                <LeavePageWarning.Provider value={setExitWarning}>
+                    <Suspense fallback={<Loading />}>{children}</Suspense>
+                </LeavePageWarning.Provider>
+            </div>
+        </div>
+    );
+}
+
+function AppRoutes() {
+    const { search } = useLocation();
+    const expensesOpen = Boolean(useMatch('/expenses'));
+
+    if (PlannerPreview && new URLSearchParams(search).get('demo') === '1') {
+        return <Suspense fallback={<Loading fullScreen />}><PlannerPreview Layout={AppLayout} /></Suspense>;
+    }
+
+    return <DeviceTheme><ConnectedApp expensesOpen={expensesOpen} /></DeviceTheme>;
+}
+
+function ConnectedApp({ expensesOpen }) {
+    return (
+        <StoreProvider expensesOpen={expensesOpen}>
+            <Routes>
+                <Route element={<ProtectedRoute />}>
+                    <Route index element={<Planner />} />
+                    <Route path="/meals" element={<Meals />} />
+                    <Route path="/expenses" element={<Expenses />} />
+                    <Route path="/profile" element={<Profile />} />
+                    <Route path="/finances" element={<Finances />} />
+                    <Route path="/house" element={<House />} />
+                </Route>
+                <Route element={<ProtectedRoute requireAdmin />}>
+                    <Route path="/admin" element={<Admin />} />
+                </Route>
+                <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+        </StoreProvider>
+    );
+}
+
+export default function App() {
+    return (
+        <BrowserRouter>
+            <AppRoutes />
+        </BrowserRouter>
+    );
+}

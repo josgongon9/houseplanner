@@ -5,6 +5,17 @@ import path from 'path'
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        // Keep stable dependencies cacheable when only screens or business logic change.
+        manualChunks(id) {
+          if (/\/node_modules\/(?:@firebase|firebase)\//.test(id)) return 'firebase'
+          if (/\/node_modules\/(?:react|react-dom|react-router|react-router-dom|scheduler|@remix-run\/router)\//.test(id)) return 'react'
+        },
+      },
+    },
+  },
   test: {
     globals: true,
     environment: 'jsdom',

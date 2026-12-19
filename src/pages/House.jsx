@@ -1,14 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { Home, Plus, Pencil, Trash2, X, Check } from 'lucide-react';
+import { Plus, Pencil, Settings, Trash2, X, Check } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import useHouse from '../hooks/useHouse';
 import { HOUSE_STATUSES, INVENTORY_COLUMNS, compareHouseItems, money, cents, today, hasItem, houseName, houseCategories, inventoryTotals, monthlyPayments, houseProjection } from '../lib/house';
 import './House.css';
 
+const emptyItems = [];
 const priceValue = value => value == null ? '' : value / 100;
 function Field({ label, children }) { return <label className="house-field"><span>{label}</span>{children}</label>; }
-function Stat({ label, value }) { return <div className="house-stat"><span>{label}</span><strong>{value}</strong></div>; }
+function Stat({ label, value, tone }) { return <div className="house-stat" data-tone={tone}><span>{label}</span><strong>{value}</strong></div>; }
 function Progress({ value, total }) {
     const percent = total > 0 ? Math.max(0, Math.min(100, Math.round(value / total * 100))) : 0;
     return <div className="house-progress"><progress value={percent} max="100" aria-label="Progreso" /><span>{percent}%</span></div>;
@@ -22,7 +23,12 @@ export default function House() {
 }
 
 export function HousePanel({ householdId }) {
-    const { data, loading, error: loadError, change, manageCategory } = useHouse(householdId);
+    const workspace = useHouse(householdId);
+    return <HouseWorkspace workspace={workspace} />;
+}
+
+export function HouseWorkspace({ workspace }) {
+    const { data, loading, error: loadError, change, manageCategory } = workspace;
     const [tab, setTab] = useState('items');
     const [search, setSearch] = useState('');
     const [category, setCategory] = useState('');
@@ -30,7 +36,7 @@ export function HousePanel({ householdId }) {
     const [sortKey, setSortKey] = useState('category');
     const [sortDirection, setSortDirection] = useState('asc');
     const sortBy = key => { setSortKey(key); setSortDirection(sortKey === key && sortDirection === 'asc' ? 'desc' : 'asc'); };
-    const [target, setTarget] = useState(today());
+    const [target, setTarget] = useState(today);
     const [editor, setEditor] = useState(null);
     const [deletion, setDeletion] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -54,14 +60,29 @@ export function HousePanel({ householdId }) {
         document.addEventListener('keydown', keydown);
         return () => document.removeEventListener('keydown', keydown);
     }, [modalOpen, busy]);
-    const items = data.items || [], payments = data.payments || [], savings = data.savings || [], goals = data.goals || [];
-    const allCategories = houseCategories(data);
+    const items = data.items || emptyItems, payments = data.payments || [], savings = data.savings || [], goals = data.goals || [];
+    const allCategories = useMemo(() => houseCategories(data), [data]);
     useEffect(() => {
-        if (category && !houseCategories(data).includes(category)) setCategory('');
-    }, [data, category]);
-    const filtered = items.filter(i => houseName(i.name).includes(houseName(search)) && (!category || i.category === category) && (!status || (status === 'available' ? hasItem(i) : status === 'received' ? i.status === 'gift' && i.received : status === 'gift' ? i.status === 'gift' && !i.received : i.status === status))).sort((a, b) => compareHouseItems(a, b, sortKey, sortDirection));
-    const totals = inventoryTotals(filtered);
-    const projection = houseProjection(data, target);
+        if (category && !allCategories.includes(category)) setCategory('');
+    }, [allCategories, category]);
+
+    const sortedItems = useMemo(() => [...items]
+        .sort((a, b) => compareHouseItems(a, b, sortKey, sortDirection))
+        .map(item => ({ item, name: houseName(item.name) })), [items, sortKey, sortDirection]);
+    const filtered = useMemo(() => {
+        const query = houseName(search);
+        return sortedItems.filter(({ item, name }) => {
+            if (!name.includes(query) || (category && item.category !== category)) return false;
+            if (status === 'available') return hasItem(item);
+            if (status === 'received') return item.status === 'gift' && item.received;
+            if (status === 'gift') return item.status === 'gift' && !item.received;
+            return !status || item.status === status;
+        }).map(({ item }) => item);
+    }, [sortedItems, search, category, status]);
+    const totals = useMemo(() => inventoryTotals(filtered), [filtered]);
+    const available = useMemo(() => filtered.filter(hasItem).length, [filtered]);
+    const asOf = today();
+    const projection = useMemo(() => houseProjection(data, target, asOf), [data, target, asOf]);
     const open = (section, record = {}) => { setError(''); setEditor({ section, record }); };
     async function commit(section, records, remove = false, createCategory = false) {
         setBusy(true); setError('');
@@ -110,35 +131,65 @@ export function HousePanel({ householdId }) {
         } catch (e) { setError(e.message); }
     }
     const remove = (section, record) => { setError(''); setDeletion({ section, record }); };
-    if (loading) return <div className="house-page" role="status">Cargando Casa…</div>;
-    if (loadError) return <div className="house-page" role="alert">{loadError}</div>;
-    return <main className="house-page">
-        <header className="house-header"><h1><Home size={26} /> Casa</h1><button className="house-primary" onClick={() => open(tab === 'items' ? 'items' : 'payments')}><Plus size={18} /> {tab === 'items' ? 'Añadir objeto' : 'Añadir pago'}</button></header>
-        <nav className="house-tabs" aria-label="Secciones de Casa"><button aria-pressed={tab === 'items'} onClick={() => setTab('items')}>Inventario <span>{items.length}</span></button><button aria-pressed={tab === 'plan'} onClick={() => setTab('plan')}>Pagos y ahorro</button></nav>
-        {error && !editor && !deletion && !categoryManager && <p role="alert" className="house-error">{error}</p>}
+    if (loading) return <div className="app-page" role="status">Cargando Casa…</div>;
+    if (loadError) return <div className="app-page"><p role="alert" className="app-alert-banner">{loadError}</p></div>;
+    return <main className="app-page house-page">
+        <header className="app-page-header house-header">
+            <h1 className="app-page-title sr-only sm:not-sr-only">Casa</h1>
+            <div className="app-subnav house-tabs" role="group" aria-label="Secciones de Casa">
+                <button aria-pressed={tab === 'items'} onClick={() => setTab('items')}>Inventario <span>{items.length}</span></button>
+                <button aria-pressed={tab === 'plan'} onClick={() => setTab('plan')}>Pagos y ahorro</button>
+            </div>
+            <button className="house-primary" title={tab === 'items' ? 'Añadir objeto' : 'Añadir pago'}
+                onClick={() => open(tab === 'items' ? 'items' : 'payments')}>
+                <Plus size={18} aria-hidden="true" />
+                <span className="sr-only sm:not-sr-only">{tab === 'items' ? 'Añadir objeto' : 'Añadir pago'}</span>
+            </button>
+        </header>
+        {error && !editor && !deletion && !categoryManager && <p role="alert" className="app-alert-banner">{error}</p>}
         {tab === 'items' ? <>
-            <div className="house-category-toolbar"><button onClick={() => { setError(''); setCategoryToDelete(null); setCategoryName(''); setCategoryManager(true); }}>Gestionar categorías</button></div>
-            <div className="house-filters"><Field label="Buscar"><input type="search" placeholder="Buscar objeto" value={search} onChange={e => setSearch(e.target.value)} /></Field><Field label="Categoría"><select value={category} onChange={e => setCategory(e.target.value)}><option value="">Todas</option>{allCategories.map(c => <option key={c}>{c}</option>)}</select></Field><Field label="Estado"><select className={`house-status-filter ${['purchased', 'received', 'available'].includes(status) ? 'house-have' : status === 'pending' ? 'house-pending' : status === 'gift' ? 'house-gift' : ''}`} value={status} onChange={e => setStatus(e.target.value)}><option value="">Todos</option><option value="available">🟢 Ya lo tenemos</option><option value="pending">🟠 Pendiente</option><option value="gift">🔵 Regalo por recibir</option><option value="received">🟢 Regalo recibido</option><option value="purchased">🟢 Comprado</option></select></Field></div>
-            <div className="house-stats"><Stat label="Estimado · selección" value={money(totals.estimated)} /><Stat label="Real · selección" value={money(totals.actual)} /><Stat label="Por comprar · sin regalos" value={money(totals.pending)} /><Stat label="Desviación · comprados" value={`${totals.difference > 0 ? '+' : ''}${money(totals.difference)}`} /></div>
+            <div className="house-filters">
+                <Field label="Buscar"><input type="search" placeholder="Buscar objeto" value={search} onChange={e => setSearch(e.target.value)} /></Field>
+                <button className="house-category-button" title="Gestionar categorías"
+                    onClick={() => { setError(''); setCategoryToDelete(null); setCategoryName(''); setCategoryManager(true); }}>
+                    <Settings size={17} aria-hidden="true" /><span className="sr-only">Gestionar categorías</span>
+                </button>
+                <Field label="Categoría">
+                    <select value={category} onChange={e => setCategory(e.target.value)}>
+                        <option value="">Categoría</option>
+                        {allCategories.map(c => <option key={c}>{c}</option>)}
+                    </select>
+                </Field>
+                <Field label="Estado"><select className={`house-status-filter ${['purchased', 'received', 'available'].includes(status) ? 'house-have' : status === 'pending' ? 'house-pending' : status === 'gift' ? 'house-gift' : ''}`} value={status} onChange={e => setStatus(e.target.value)}><option value="">Estado</option><option value="available">🟢 Ya lo tenemos</option><option value="pending">🟠 Pendiente</option><option value="gift">🔵 Regalo por recibir</option><option value="received">🟢 Regalo recibido</option><option value="purchased">🟢 Comprado</option></select></Field>
+            </div>
+            <div className="house-stats" role="group" aria-label="Totales de la selección">
+                <Stat label="Estimado" value={money(totals.estimated)} />
+                <Stat label="Real" value={money(totals.actual)} />
+                <Stat label="Por comprar · sin regalos" value={money(totals.pending)} />
+                <Stat label="Desviación · comprados" tone={totals.difference > 0 ? 'negative' : totals.difference < 0 ? 'positive' : undefined} value={`${totals.difference > 0 ? '+' : ''}${money(totals.difference)}`} />
+            </div>
             {!!totals.missingPrices && <p className="house-muted">{totals.missingPrices} objetos pendientes sin estimación</p>}
             <div className="house-inventory"><div className="house-table-head">{Object.entries(INVENTORY_COLUMNS).map(([key, label]) => <button key={key} aria-label={`Ordenar por ${label}`} aria-pressed={sortKey === key} onClick={() => sortBy(key)}>{label}<span aria-hidden="true">{sortKey === key ? (sortDirection === 'asc' ? '↑' : '↓') : '↕'}</span></button>)}<span>Acciones</span></div>
                 {filtered.map(item => <article className="house-item" key={item.id}>
-                    <div><span className="house-mobile-label">Objeto</span><h3>{item.name}</h3>{item.notes && <p className="house-muted">{item.notes}</p>}</div>
-                    <div className="house-cell house-category-cell"><span className="house-mobile-label">Categoría</span><span className="house-category-tag">{item.category}</span></div>
-                    <div><span className={`house-badge ${hasItem(item) ? 'house-have' : item.status === 'gift' ? 'house-gift' : 'house-pending'}`}>{item.status === 'gift' && item.received ? 'Regalo recibido' : HOUSE_STATUSES[item.status]}</span>{item.status === 'gift' && !item.received && <small className="house-muted">Por recibir</small>}{item.status === 'pending' && <button className="house-link" onClick={() => open('items', { ...item, status: 'purchased' })}>Marcar comprado</button>}</div>
+                    <div className="house-item-name"><h3>{item.name}</h3>{item.notes && <p className="house-muted">{item.notes}</p>}</div>
+                    <div className="house-cell house-category-cell"><span className="house-category-tag">{item.category}</span></div>
+                    <div className="house-item-status"><span className={`house-badge ${hasItem(item) ? 'house-have' : item.status === 'gift' ? 'house-gift' : 'house-pending'}`}>{item.status === 'gift' && item.received ? 'Regalo recibido' : HOUSE_STATUSES[item.status]}</span>{item.status === 'gift' && !item.received && <small className="house-muted">Por recibir</small>}{item.status === 'pending' && <button className="house-link" onClick={() => open('items', { ...item, status: 'purchased' })}>Marcar comprado</button>}</div>
                     <div className="house-cell"><span className="house-mobile-label">Paga / regala</span>{item.payer || '—'}</div>
                     <div className="house-cell"><span className="house-mobile-label">Estimado</span>{item.estimated == null ? '—' : money(item.estimated)}</div>
                     <div className="house-cell"><span className="house-mobile-label">Real</span>{item.actual == null ? '—' : money(item.actual)}</div>
                     <Actions name={item.name} edit={() => open('items', item)} remove={() => remove('items', item)} />
                 </article>)}
                 {!filtered.length && <p className="house-empty">{items.length ? 'No hay objetos con estos filtros.' : 'Todavía no hay objetos.'}</p>}
-            </div><p className="house-muted">{filtered.length} objetos · {filtered.filter(hasItem).length} disponibles · {filtered.filter(i => !hasItem(i)).length} por tener</p>
+            </div><div className="house-counts">
+                <p className="house-muted">{filtered.length} objetos · {available} disponibles · {filtered.length - available} por tener</p>
+                {(search || category || status) && <button className="house-link" onClick={() => { setSearch(''); setStatus(''); setCategory(''); }}>Quitar filtros</button>}
+            </div>
         </> : <>
-            <div className="house-stats"><Stat label="Saldo disponible para la vivienda" value={money(projection.balance)} /><Stat label="Pagado · vivienda" value={money(projection.paid)} /><Stat label="Pendiente · vivienda" value={money(projection.remaining)} /><Stat label="Pagos vencidos" value={money(projection.overdue)} /></div>
+            <div className="house-stats"><Stat label="Saldo disponible" value={money(projection.balance)} /><Stat label="Pagado · vivienda" value={money(projection.paid)} /><Stat label="Pendiente · vivienda" value={money(projection.remaining)} /><Stat label="Pagos vencidos" tone={projection.overdue > 0 ? 'negative' : undefined} value={money(projection.overdue)} /></div>
             <section className="house-card"><div className="house-section-heading"><h2>Plan de pagos</h2><button onClick={() => open('monthly')}>Configurar mensualidades</button></div><Progress value={projection.paid} total={projection.total} /><p className="house-muted">{money(projection.paid)} de {money(projection.total)}</p>
-                <div className="house-payment-list">{[...payments].sort((a, b) => a.due.localeCompare(b.due)).map(p => <article className="house-payment" key={p.id}><div><h3>{p.name}</h3><span className="house-muted">{p.due.split('-').reverse().join('/')} · {p.paidOn ? `Pagado ${p.paidOn.split('-').reverse().join('/')}` : p.due < today() ? 'Vencido' : 'Pendiente'}</span></div><strong>{money(p.amount)}</strong><div className="house-actions">{!p.paidOn && <button aria-label={`Registrar pago ${p.name}`} onClick={() => open('payments', { ...p, paidOn: today() })}><Check size={18} /></button>}<Actions name={p.name} edit={() => open('payments', p)} remove={() => remove('payments', p)} /></div></article>)}</div>{!payments.length && <p className="house-empty">Sin pagos planificados</p>}
+                <div className="house-payment-list">{[...payments].sort((a, b) => a.due.localeCompare(b.due)).map(p => <article className="house-payment" key={p.id} data-overdue={!p.paidOn && p.due < asOf}><div><h3>{p.name}</h3><span className="house-muted">{p.due.split('-').reverse().join('/')} · {p.paidOn ? `Pagado ${p.paidOn.split('-').reverse().join('/')}` : p.due < asOf ? 'Vencido' : 'Pendiente'}</span></div><strong>{money(p.amount)}</strong><div className="house-actions">{!p.paidOn && <button aria-label={`Registrar pago ${p.name}`} onClick={() => open('payments', { ...p, paidOn: today() })}><Check size={18} /></button>}<Actions name={p.name} edit={() => open('payments', p)} remove={() => remove('payments', p)} /></div></article>)}</div>{!payments.length && <p className="house-empty">Sin pagos planificados</p>}
             </section>
-            <section className="house-card"><h2>Previsión por fecha</h2><Field label="Fecha de consulta"><input type="date" required value={target} onChange={e => setTarget(e.target.value || today())} /></Field><div className="house-stats"><Stat label="Pendiente hasta esa fecha" value={money(projection.due)} /><Stat label="Saldo tras esos pagos · sin nuevas aportaciones" value={money(projection.projected)} /></div></section>
+            <section className="house-card"><h2>Previsión por fecha</h2><Field label="Fecha de consulta"><input type="date" required value={target} onChange={e => setTarget(e.target.value || today())} /></Field><div className="house-stats"><Stat label="Pendiente hasta esa fecha" value={money(projection.due)} /><Stat label="Saldo tras esos pagos · sin nuevas aportaciones" tone={projection.projected < 0 ? 'negative' : undefined} value={money(projection.projected)} /></div></section>
             <div className="house-columns"><section className="house-card"><div className="house-section-heading"><h2>Aportaciones de ahorro</h2><button aria-label="Añadir aportación" onClick={() => open('savings')}><Plus size={18} /></button></div><p className="house-muted">Saldo inicial y aportaciones. Los pagos realizados se descuentan del saldo; las compras del inventario se registran aparte.</p>{[...savings].sort((a, b) => b.date.localeCompare(a.date)).map(s => <article className="house-payment" key={s.id}><div><h3>{s.name}</h3><span className="house-muted">{s.date.split('-').reverse().join('/')}{s.date > today() ? ' · Prevista' : ''}</span></div><strong>{money(s.amount)}</strong><Actions name={s.name} edit={() => open('savings', s)} remove={() => remove('savings', s)} /></article>)}{!savings.length && <p className="house-empty">Sin aportaciones registradas</p>}</section>
             <section className="house-card"><div className="house-section-heading"><h2>Objetivos de ahorro</h2><button aria-label="Añadir objetivo" onClick={() => open('goals')}><Plus size={18} /></button></div>{[...goals].sort((a, b) => a.date.localeCompare(b.date)).map(g => {
                 const forecast = houseProjection(data, g.date);

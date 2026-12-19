@@ -1,19 +1,40 @@
 import React, { useEffect, useState } from 'react';
 import { useStore } from '../context/StoreContext';
-import { db, collection, query, where, getDocs, doc, updateDoc, documentId, getDoc } from '../lib/firebase';
-import { User, Home, LogOut, Check, Plus, Loader2, UserMinus } from 'lucide-react';
+import { ModeSelector } from '../context/Theme';
+import { db, collection, query, where, getDocs, documentId } from '../lib/firebase';
+import { User, Home, LogOut, Plus, Loader2, UserMinus } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
-export default function Profile() {
-    const { user, userData, household, switchHousehold, leaveHousehold, removeMember, logout, createHousehold, joinHousehold, toggleFinanceModule, toggleHouseModule } = useStore();
+async function loadHouseholds(userId) {
+    const snapshot = await getDocs(query(collection(db, 'households'), where('members', 'array-contains', userId)));
+    return snapshot.docs.map(record => ({ ...record.data(), id: record.id }));
+}
+
+async function loadMembers(ids) {
+    const members = [];
+    for (let index = 0; index < ids.length; index += 10) {
+        const snapshot = await getDocs(query(collection(db, 'users'), where(documentId(), 'in', ids.slice(index, index + 10))));
+        members.push(...snapshot.docs.map(record => ({ ...record.data(), uid: record.id })));
+    }
+    return members;
+}
+
+export default function Profile({ fetchHouseholds = loadHouseholds, fetchMembers = loadMembers } = {}) {
+    const { user, userData, household, switchHousehold, removeMember, logout, createHousehold, joinHousehold, toggleFinanceModule, toggleHouseModule } = useStore();
     const [savingHouse, setSavingHouse] = useState(false);
     const [houseError, setHouseError] = useState('');
-    const [userInfo, setUserInfo] = useState(null); // Local storage of extended user data
+    const [savingFinance, setSavingFinance] = useState(false);
+    const [financeError, setFinanceError] = useState('');
+    const [homesError, setHomesError] = useState('');
+    const [membersError, setMembersError] = useState('');
+    const [homeReload, setHomeReload] = useState(0);
     const [myHouseholds, setMyHouseholds] = useState([]);
     const [loadingHomes, setLoadingHomes] = useState(true);
     const [expandedHome, setExpandedHome] = useState(null);
     const [homeMembers, setHomeMembers] = useState({});
     const [loadingMembers, setLoadingMembers] = useState(false);
+    const [homeActionError, setHomeActionError] = useState('');
+    const [homeBusy, setHomeBusy] = useState(false);
 
     const [isCreating, setIsCreating] = useState(false);
     const [isJoining, setIsJoining] = useState(false);
@@ -21,34 +42,18 @@ export default function Profile() {
     const [joinCode, setJoinCode] = useState("");
     const navigate = useNavigate();
 
+    const userId = user?.uid;
     useEffect(() => {
-        if (!user) return;
-
-        // Fetch User Info for Toggles
-        const fetchUserData = async () => {
-            const snap = await getDoc(doc(db, 'users', user.uid));
-            if (snap.exists()) setUserInfo(snap.data());
-        }
-        fetchUserData();
-
-        const fetchHomes = async () => {
-            try {
-                const q = query(
-                    collection(db, "households"),
-                    where("members", "array-contains", user.uid)
-                );
-                const snapshot = await getDocs(q);
-                const homes = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-                setMyHouseholds(homes);
-            } catch (error) {
-                console.error("Error fetching households", error);
-            } finally {
-                setLoadingHomes(false);
-            }
-        };
-
-        fetchHomes();
-    }, [user]);
+        if (!userId) return;
+        let active = true;
+        setLoadingHomes(true);
+        setHomesError('');
+        fetchHouseholds(userId)
+            .then(homes => { if (active) setMyHouseholds(homes); })
+            .catch(() => { if (active) setHomesError('No se pudieron cargar tus hogares.'); })
+            .finally(() => { if (active) setLoadingHomes(false); });
+        return () => { active = false; };
+    }, [userId, fetchHouseholds, homeReload]);
 
     const fetchHomeMembers = async (home) => {
         if (expandedHome?.id === home.id) {
@@ -57,26 +62,15 @@ export default function Profile() {
         }
 
         setExpandedHome(home);
+        setMembersError('');
         if (homeMembers[home.id]) return; // Already fetched
 
         setLoadingMembers(true);
         try {
-            const memberIds = home.members || [];
-            if (memberIds.length === 0) return;
-
-            // Fetch users in chunks (limit 10 for 'in' query)
-            const users = [];
-            for (let i = 0; i < memberIds.length; i += 10) {
-                const chunk = memberIds.slice(i, i + 10);
-                // Use documentId() because the uid is the document ID
-                const q = query(collection(db, "users"), where(documentId(), "in", chunk));
-                const snap = await getDocs(q);
-                snap.docs.forEach(d => users.push({ uid: d.id, ...d.data() }));
-            }
-
+            const users = await fetchMembers(home.members || []);
             setHomeMembers(prev => ({ ...prev, [home.id]: users }));
-        } catch (error) {
-            console.error("Error fetching members", error);
+        } catch {
+            setMembersError('No se pudieron cargar los miembros.');
         } finally {
             setLoadingMembers(false);
         }
@@ -89,11 +83,13 @@ export default function Profile() {
             : `¿Eliminar a ${member.displayName} de este hogar?`;
 
         if (confirm(msg)) {
-            await removeMember(homeId, member.uid);
+            try { await removeMember(homeId, member.uid); }
+            catch { setMembersError('No se pudo actualizar la lista de miembros.'); return; }
 
-            // If it was self, the context might reload.
-            // If it was someone else, refresh the list locally
-            if (!isSelf) {
+            if (isSelf) {
+                setExpandedHome(null);
+                setMyHouseholds(prev => prev.filter(h => h.id !== homeId));
+            } else {
                 setHomeMembers(prev => ({
                     ...prev,
                     [homeId]: prev[homeId].filter(m => m.uid !== member.uid)
@@ -110,146 +106,152 @@ export default function Profile() {
 
     const handleSwitch = async (id) => {
         if (id === household?.id) return;
-        await switchHousehold(id);
+        setHomeActionError('');
+        try { await switchHousehold(id); }
+        catch { setHomeActionError('No se pudo cambiar de hogar.'); }
     };
-
-    const handleLeave = async (e, house) => {
-        e.stopPropagation();
-        if (confirm(`¿Seguro que quieres salir del hogar "${house.name}"?`)) {
-            await leaveHousehold(house.id);
-            if (house.id !== household?.id) {
-                setMyHouseholds(prev => prev.filter(h => h.id !== house.id));
-            }
-        }
-    }
 
     const handleLogout = async () => {
         if (confirm("¿Cerrar sesión?")) {
-            await logout();
-            navigate('/login');
+            try { await logout(); navigate('/'); }
+            catch { setHomeActionError('No se pudo cerrar la sesión.'); }
         }
     }
 
     const handleCreate = async (e) => {
         e.preventDefault();
-        if (!newHomeName.trim()) return;
-        await createHousehold(newHomeName);
-        setNewHomeName("");
-        setIsCreating(false);
-        window.location.reload();
+        if (!newHomeName.trim() || homeBusy) return;
+        setHomeBusy(true);
+        setHomeActionError('');
+        try {
+            await createHousehold(newHomeName.trim());
+            setNewHomeName("");
+            setIsCreating(false);
+            setHomeReload(value => value + 1);
+        } catch { setHomeActionError('No se pudo crear el hogar.'); }
+        finally { setHomeBusy(false); }
     }
 
     const handleJoin = async (e) => {
         e.preventDefault();
-        if (!joinCode.trim()) return;
+        if (!joinCode.trim() || homeBusy) return;
+        setHomeBusy(true);
+        setHomeActionError('');
         try {
-            await joinHousehold(joinCode);
+            await joinHousehold(joinCode.trim());
             setJoinCode("");
             setIsJoining(false);
-            window.location.reload();
-        } catch (e) {
-            alert(e.message);
-        }
+            setHomeReload(value => value + 1);
+        } catch (e) { setHomeActionError(e.message || 'No se pudo unir al hogar.'); }
+        finally { setHomeBusy(false); }
     }
 
     return (
-        <div className="p-4 space-y-6 pb-24 animate-in fade-in duration-500 max-w-md mx-auto w-full">
-            <h1 className="text-2xl font-bold bg-gradient-to-r from-emerald-400 to-teal-600 bg-clip-text text-transparent">
-                Mi Perfil
-            </h1>
+        <main className="app-page app-page--narrow">
+            <h1 className="sr-only">Perfil</h1>
 
             {/* User Info */}
-            <div className="bg-surface p-6 rounded-2xl border border-slate-700 flex items-center gap-4 shadow-lg">
+            <div className="app-panel flex items-center gap-3 p-3">
                 {user?.photoURL ? (
-                    <img src={user.photoURL} alt={user.displayName} className="w-16 h-16 rounded-full border-2 border-emerald-500" />
+                    <img src={user.photoURL} alt="" className="w-11 h-11 shrink-0 rounded-full border-2 border-primary/60" />
                 ) : (
-                    <div className="w-16 h-16 rounded-full bg-slate-700 flex items-center justify-center border-2 border-slate-600">
-                        <User size={32} className="text-slate-400" />
+                    <div className="w-11 h-11 shrink-0 rounded-full bg-primary/10 flex items-center justify-center border border-primary/30">
+                        <User size={23} className="text-slate-400" />
                     </div>
                 )}
-                <div>
-                    <h2 className="font-bold text-lg text-white">{user?.displayName}</h2>
+                <div className="min-w-0 break-words">
+                    <h2 className="font-bold text-base text-white">{user?.displayName}</h2>
                     <p className="text-sm text-slate-400">{user?.email}</p>
                 </div>
             </div>
 
+            <section className="app-panel profile-appearance" aria-labelledby="profile-appearance">
+                <h2 id="profile-appearance" className="font-bold text-sm text-slate-400">Apariencia</h2>
+                <ModeSelector />
+            </section>
+
             {/* Feature Toggles */}
-            <div className="bg-surface p-6 rounded-2xl border border-slate-700 shadow-lg space-y-4">
-                <h3 className="font-bold text-slate-300 flex items-center gap-2">
-                    <Check size={20} className="text-emerald-500" /> Configuración de Módulos
-                </h3>
-                <div className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-800/50 transition-colors">
-                    <div>
-                        <h4 className="font-bold text-white">Finanzas Personales</h4>
-                        <p className="text-xs text-slate-400">Activa el control de patrimonio, inversiones y año fiscal.</p>
-                    </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
+            <section className="app-panel grid gap-x-3 px-3 py-2 sm:grid-cols-[auto_1fr_1fr] sm:items-center" aria-labelledby="profile-modules">
+                <h2 id="profile-modules" className="font-bold text-sm text-slate-400">Módulos</h2>
+                <label className="app-switch text-sm">
+                    <span>Finanzas personales</span>
+                    <span className="relative">
                         <input
                             type="checkbox"
                             className="sr-only peer"
-                            checked={userInfo?.financeEnabled || false}
+                            checked={userData?.financeEnabled || false}
+                            disabled={savingFinance}
                             onChange={async (e) => {
-                                const newVal = e.target.checked;
-                                setUserInfo(prev => ({ ...prev, financeEnabled: newVal })); // Optimistic
-                                await toggleFinanceModule(newVal);
+                                setSavingFinance(true);
+                                setFinanceError('');
+                                try { await toggleFinanceModule(e.target.checked); }
+                                catch { setFinanceError('No se ha podido cambiar la configuración de Finanzas.'); }
+                                finally { setSavingFinance(false); }
                             }}
                         />
-                        <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-emerald-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
-                    </label>
-                </div>
-                <div className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-800/50 transition-colors">
-                    <h4 className="font-bold text-white">Casa</h4>
-                    <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                    <input type="checkbox" aria-label="Activar Casa" className="sr-only peer" checked={userData?.houseEnabled || false} disabled={savingHouse} onChange={async e => {
-                        const enabled = e.target.checked;
-                        setSavingHouse(true); setHouseError('');
-                        try { await toggleHouseModule(enabled); } catch { setHouseError('No se ha podido cambiar la configuración de Casa.'); }
-                        finally { setSavingHouse(false); }
-                    }} />
-                        <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-emerald-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600 peer-disabled:opacity-50"></div>
-                    </label>
-                </div>
-                {houseError && <p role="alert" className="text-sm text-red-400 mt-2">{houseError}</p>}
-            </div>
+                        <span className="app-switch-track" aria-hidden="true" />
+                    </span>
+                </label>
+                <label className="app-switch text-sm">
+                    <span>Casa</span>
+                    <span className="relative">
+                        <input type="checkbox" aria-label="Activar Casa" className="sr-only peer" checked={userData?.houseEnabled || false} disabled={savingHouse} onChange={async e => {
+                            const enabled = e.target.checked;
+                            setSavingHouse(true); setHouseError('');
+                            try { await toggleHouseModule(enabled); } catch { setHouseError('No se ha podido cambiar la configuración de Casa.'); }
+                            finally { setSavingHouse(false); }
+                        }} />
+                        <span className="app-switch-track" aria-hidden="true" />
+                    </span>
+                </label>
+                {financeError && <p role="alert" className="app-alert-banner col-span-full">{financeError}</p>}
+                {houseError && <p role="alert" className="app-alert-banner col-span-full">{houseError}</p>}
+            </section>
 
             {/* Households List */}
-            <div className="space-y-4">
+            <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                    <h3 className="font-bold text-slate-300 flex items-center gap-2">
-                        <Home size={20} className="text-emerald-500" /> Mis Hogares
-                    </h3>
+                    <h2 className="font-bold text-base flex items-center gap-2">
+                        <Home size={20} className="text-primary" /> Mis hogares
+                    </h2>
                 </div>
 
-                {loadingHomes ? (
-                    <div className="flex justify-center p-4"><Loader2 className="animate-spin text-emerald-500" /></div>
+                {homesError ? (
+                    <div className="grid gap-2"><p role="alert" className="app-alert-banner">{homesError}</p>
+                        <button type="button" className="app-control justify-self-start" onClick={() => setHomeReload(value => value + 1)}>Reintentar</button></div>
+                ) : loadingHomes ? (
+                    <div className="app-empty" role="status">Cargando hogares…</div>
                 ) : (
-                    <div className="space-y-3">
+                    <div className="space-y-2">
                         {myHouseholds.map(home => (
                             <div key={home.id} className="space-y-2">
                                 <div
-                                    className={`w-full p-4 rounded-xl border flex items-center justify-between transition-all ${household?.id === home.id
-                                        ? 'bg-emerald-500/5 border-emerald-500/50 shadow-[0_0_15px_rgba(16,185,129,0.1)]'
+                                    className={`w-full px-3 py-2 rounded-xl border flex items-center justify-between transition-all ${household?.id === home.id
+                                        ? 'bg-primary/5 border-primary/40'
                                         : 'bg-surface border-slate-700 hover:border-slate-500'
                                         }`}
                                 >
-                                    <div
-                                        className="text-left flex-1 cursor-pointer"
+                                    <button
+                                        type="button"
+                                        className="text-left min-h-11 flex-1 min-w-0 break-words"
                                         onClick={() => handleSwitch(home.id)}
                                     >
-                                        <div className="flex items-center gap-2">
-                                            <h4 className={`font-bold ${household?.id === home.id ? 'text-emerald-400' : 'text-slate-200'}`}>
+                                        <span className="flex flex-wrap items-center gap-2">
+                                            <span className={`font-bold break-words ${household?.id === home.id ? 'text-primary' : 'text-slate-200'}`}>
                                                 {home.name}
-                                            </h4>
+                                            </span>
                                             {household?.id === home.id && (
-                                                <span className="text-[10px] bg-emerald-500 text-white px-2 py-0.5 rounded-full font-black uppercase tracking-tighter">Activo</span>
+                                                <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-lg font-bold">Activo</span>
                                             )}
-                                        </div>
-                                        <p className="text-xs text-slate-500 font-mono">Código: {home.code}</p>
-                                    </div>
+                                        </span>
+                                        <span className="block text-xs text-slate-400 font-mono">Código: {home.code}</span>
+                                    </button>
                                     <div className="flex items-center gap-1">
                                         <button
                                             onClick={() => fetchHomeMembers(home)}
-                                            className={`p-2 rounded-lg transition-colors ${expandedHome?.id === home.id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:bg-slate-800'}`}
+                                            className="app-control"
+                                            aria-expanded={expandedHome?.id === home.id}
+                                            aria-label={`Ver miembros de ${home.name}`}
                                             title="Ver miembros"
                                         >
                                             <Plus size={18} className={`transition-transform duration-300 ${expandedHome?.id === home.id ? 'rotate-45' : ''}`} />
@@ -261,12 +263,12 @@ export default function Profile() {
                                 {expandedHome?.id === home.id && (
                                     <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-3 animate-in slide-in-from-top-2">
                                         <h5 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-3 px-1">Miembros del Hogar</h5>
-                                        {loadingMembers && !homeMembers[home.id] ? (
-                                            <div className="flex justify-center p-2"><Loader2 className="w-4 h-4 animate-spin text-slate-500" /></div>
+                                        {membersError ? <p role="alert" className="app-alert-banner">{membersError}</p> : loadingMembers && !homeMembers[home.id] ? (
+                                            <div className="flex justify-center p-2" role="status"><Loader2 className="w-4 h-4 animate-spin text-primary" /><span className="sr-only">Cargando miembros…</span></div>
                                         ) : (
                                             <div className="space-y-2">
                                                 {(homeMembers[home.id] || []).map(member => (
-                                                    <div key={member.uid} className="flex items-center justify-between bg-surface/50 p-2 rounded-lg border border-slate-800/50">
+                                                    <div key={member.uid} className="flex items-center justify-between bg-surface p-2 rounded-lg border border-slate-800/50">
                                                         <div className="flex items-center gap-2">
                                                             {member.photoURL ? (
                                                                 <img src={member.photoURL} alt="" className="w-6 h-6 rounded-full" />
@@ -281,7 +283,7 @@ export default function Profile() {
                                                         </div>
                                                         <button
                                                             onClick={() => handleRemoveMember(home.id, member)}
-                                                            className="p-1.5 text-slate-600 hover:text-red-400 transition-colors"
+                                                            className="app-control !text-red-300"
                                                             title={member.uid === user.uid ? "Salir del hogar" : "Eliminar del hogar"}
                                                         >
                                                             <UserMinus size={14} />
@@ -298,34 +300,39 @@ export default function Profile() {
                 )}
 
                 {/* Actions: Join or Create */}
-                <div className="grid grid-cols-2 gap-3 mt-4">
+                {homeActionError && <p role="alert" className="app-alert-banner">{homeActionError}</p>}
+                <div className="grid grid-cols-2 gap-2">
                     <button
-                        onClick={() => setIsCreating(!isCreating)}
-                        className="p-3 rounded-xl border border-dashed border-slate-600 text-slate-400 hover:text-white hover:border-emerald-500 hover:bg-emerald-500/10 transition-all font-bold text-sm"
+                        onClick={() => { setIsCreating(!isCreating); setIsJoining(false); setHomeActionError(''); }}
+                        className="app-control"
+                        disabled={homeBusy}
+                        aria-expanded={isCreating}
                     >
-                        + Crear Nuevo
+                        Crear hogar
                     </button>
                     <button
-                        onClick={() => setIsJoining(!isJoining)}
-                        className="p-3 rounded-xl border border-dashed border-slate-600 text-slate-400 hover:text-white hover:border-blue-500 hover:bg-blue-500/10 transition-all font-bold text-sm"
+                        onClick={() => { setIsJoining(!isJoining); setIsCreating(false); setHomeActionError(''); }}
+                        className="app-control"
+                        disabled={homeBusy}
+                        aria-expanded={isJoining}
                     >
-                        → Unirse
+                        Unirse a un hogar
                     </button>
                 </div>
 
                 {/* Create Form */}
                 {isCreating && (
                     <form onSubmit={handleCreate} className="bg-slate-800 p-4 rounded-xl border border-slate-700 animate-in slide-in-from-top-2">
-                        <label className="block text-xs text-slate-400 mb-1">Nombre del Hogar</label>
+                        <label htmlFor="profile-home-name" className="block text-sm text-slate-400 mb-1">Nombre del hogar</label>
                         <div className="flex gap-2">
                             <input
-                                value={newHomeName}
+                                id="profile-home-name" value={newHomeName}
                                 onChange={e => setNewHomeName(e.target.value)}
-                                className="flex-1 bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm outline-none focus:border-emerald-500"
+                                className="app-input"
                                 placeholder="Ej. Casa de la Playa"
                                 autoFocus
                             />
-                            <button type="submit" className="bg-emerald-500 text-white px-4 py-2 rounded-lg font-bold text-sm">Crear</button>
+                            <button type="submit" className="app-action" disabled={homeBusy}>{homeBusy ? 'Guardando…' : 'Crear'}</button>
                         </div>
                     </form>
                 )}
@@ -333,35 +340,32 @@ export default function Profile() {
                 {/* Join Form */}
                 {isJoining && (
                     <form onSubmit={handleJoin} className="bg-slate-800 p-4 rounded-xl border border-slate-700 animate-in slide-in-from-top-2">
-                        <label className="block text-xs text-slate-400 mb-1">Código de Invitación</label>
+                        <label htmlFor="profile-home-code" className="block text-sm text-slate-400 mb-1">Código de invitación</label>
                         <div className="flex gap-2">
                             <input
-                                value={joinCode}
+                                id="profile-home-code" value={joinCode}
                                 onChange={e => setJoinCode(e.target.value)}
-                                className="flex-1 bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm outline-none focus:border-blue-500 uppercase font-mono"
+                                className="app-input uppercase font-mono"
                                 placeholder="XXXXXX"
                                 autoFocus
                                 maxLength={6}
                             />
-                            <button type="submit" className="bg-blue-500 text-white px-4 py-2 rounded-lg font-bold text-sm">Unirse</button>
+                            <button type="submit" className="app-action" disabled={homeBusy}>{homeBusy ? 'Guardando…' : 'Unirse'}</button>
                         </div>
                     </form>
                 )}
             </div>
 
-            <div className="pt-8 border-t border-slate-800">
+            <div className="pt-2 border-t border-slate-800">
                 <button
                     onClick={handleLogout}
-                    className="w-full flex items-center justify-center gap-2 text-red-400 hover:text-red-300 hover:bg-red-500/10 p-4 rounded-xl transition-all font-bold"
+                    className="w-full flex items-center justify-center gap-2 text-red-400 hover:text-red-300 hover:bg-red-500/10 min-h-11 rounded-xl transition-colors text-sm font-bold"
                 >
                     <LogOut size={20} />
                     Cerrar Sesión
                 </button>
             </div>
 
-            <div className="text-center text-xs text-slate-600">
-                v0.1.0 • HousePlanner
-            </div>
-        </div>
+        </main>
     );
 }

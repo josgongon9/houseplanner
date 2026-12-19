@@ -24,6 +24,19 @@ describe('Household isolation of bank reports', () => {
         act(() => callbacks[1](snapshot));
         expect(view.result.current.reports).toEqual([]);
     });
+    it('applies changes in query order while showing the newest report first', () => {
+        let next;
+        onSnapshot.mockImplementation((_, callback) => { next = callback; return vi.fn(); });
+        const view = renderHook(() => useBankImports('h1', 'u1'));
+        const report = (id, createdAt) => ({ id, data: () => ({ createdAt, entries: [] }) });
+        act(() => next({ docs: [report('a', '2026-01-01'), report('b', '2026-02-01')] }));
+        const newest = view.result.current.reports[0];
+        expect(newest.id).toBe('b');
+        act(() => next({ docChanges: () => [{ oldIndex: 0, newIndex: 0, doc: report('a', '2026-03-01') }] }));
+        expect(view.result.current.reports.map(item => item.id)).toEqual(['a', 'b']);
+        expect(view.result.current.reports[1]).toBe(newest);
+    });
+
     it('exposes permission errors instead of crashing the expense panel', () => {
         let fail;
         onSnapshot.mockImplementation((_, next, error) => { fail = error; return vi.fn(); });
