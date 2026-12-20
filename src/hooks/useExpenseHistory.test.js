@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { onSnapshot } from '../lib/firebase';
 import useExpenseHistory from './useExpenseHistory';
 
@@ -15,6 +15,11 @@ const snapshot = id => {
 
 describe('Household expense subscriptions', () => {
     let calls;
+    afterEach(() => {
+        localStorage.removeItem('houseplanner.lastExpenses');
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
     beforeEach(() => {
         calls = [];
         onSnapshot.mockImplementation(([name, home], next, error) => {
@@ -40,6 +45,46 @@ describe('Household expense subscriptions', () => {
         expect(calls).toHaveLength(2);
         unmount();
         calls.forEach(call => expect(call.stop).toHaveBeenCalledOnce());
+    });
+
+    it('reuses subscriptions started on press and remembers only actual visits', () => {
+        const view = renderHook(open => useExpenseHistory('u', 'home', open), { initialProps: false });
+        act(() => view.result.current.prepareExpenses());
+        expect(calls).toHaveLength(2);
+        expect(localStorage.getItem('houseplanner.lastExpenses')).toBeNull();
+        view.rerender(true);
+        expect(calls).toHaveLength(2);
+        view.unmount();
+        vi.useFakeTimers();
+        const next = renderHook(open => useExpenseHistory('u', 'home', open), { initialProps: false });
+        expect(calls).toHaveLength(2);
+        act(() => vi.advanceTimersByTime(1600));
+        expect(calls).toHaveLength(4);
+        next.rerender(true);
+        expect(calls).toHaveLength(4);
+    });
+
+    it('cancels speculative reads when switching account and skips data-saving connections', () => {
+        vi.useFakeTimers();
+        localStorage.setItem('houseplanner.lastExpenses', JSON.stringify({ scope: 'u/home', time: Date.now() }));
+        const view = renderHook(user => useExpenseHistory(user, 'home', false), { initialProps: 'u' });
+        view.rerender('other');
+        act(() => vi.advanceTimersByTime(2000));
+        expect(calls).toHaveLength(0);
+        vi.stubGlobal('navigator', { connection: { saveData: true } });
+        view.rerender('u');
+        act(() => vi.advanceTimersByTime(2000));
+        expect(calls).toHaveLength(0);
+        act(() => view.result.current.prepareExpenses());
+        expect(calls).toHaveLength(2);
+    });
+
+    it('avoids reading a history last visited more than a week ago', () => {
+        vi.useFakeTimers();
+        localStorage.setItem('houseplanner.lastExpenses', JSON.stringify({ scope: 'u/home', time: Date.now() - 8 * 86400000 }));
+        renderHook(() => useExpenseHistory('u', 'home', false));
+        act(() => vi.advanceTimersByTime(2000));
+        expect(calls).toHaveLength(0);
     });
 
     it('rejects stale household results and allows retry after a load error', () => {

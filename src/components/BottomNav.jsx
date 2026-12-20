@@ -1,11 +1,17 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { CalendarDays, ChefHat, Shield, Wallet, UserRound, Home, TrendingUp } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { canPreload, preloadPage } from '../lib/pageImports';
 
 export default function BottomNav({ exitWarning }) {
-    const { userRole, userData } = useStore();
+    const { userRole, userData, prepareExpenses } = useStore();
     const { pathname, search } = useLocation();
     const demo = import.meta.env.DEV && new URLSearchParams(search).get('demo') === '1' ? search : '';
+    const prepare = (to, pressing = false) => {
+        if (to === pathname || (!pressing && !canPreload())) return;
+        preloadPage(to);
+        if (pressing && to === '/expenses' && !exitWarning) prepareExpenses?.();
+    };
     const onNavigate = (event, to) => {
         if (to !== pathname && exitWarning && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !window.confirm(exitWarning)) {
             event.preventDefault();
@@ -28,7 +34,10 @@ export default function BottomNav({ exitWarning }) {
                 <span>House Planner</span>
             </NavLink>
             {links.map(({ to, label, icon: Icon, account }) => (
-                <NavLink key={to} data-section={to} to={`${to}${demo}`} end onClick={event => onNavigate(event, to)} className={account ? 'app-nav-link app-nav-account' : 'app-nav-link'}>
+                <NavLink key={to} data-section={to} to={`${to}${demo}`} end onClick={event => onNavigate(event, to)}
+                    onPointerEnter={() => prepare(to)} onFocus={() => prepare(to)}
+                    onPointerDown={event => { if (event.button === 0 && !event.ctrlKey && !event.metaKey) prepare(to, true); }}
+                    className={account ? 'app-nav-link app-nav-account' : 'app-nav-link'}>
                     <Icon size={20} aria-hidden="true" />
                     <span>{label}</span>
                 </NavLink>

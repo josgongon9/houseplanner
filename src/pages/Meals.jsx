@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
-import { AlertTriangle, ChefHat, FileText, List, MoreHorizontal, Plus, Save, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, CalendarDays, ChefHat, FileText, List, MoreHorizontal, Package, Plus, Save, Search, Trash2, Utensils } from 'lucide-react';
 import AppDialog from '../components/AppDialog';
 import './Meals.css';
 
@@ -258,7 +258,7 @@ export default function Meals() {
                             <tr>
                                 <th scope="col">
                                     <div className="meals-title">
-                                        Comida
+                                        <span className="meals-column-label"><Utensils size={17} aria-hidden="true" />Comida</span>
                                         {(shortages.size > 0 || onlyShortages) && <button type="button" className="meals-shortage-filter"
                                             aria-label={`Solo con falta de stock (${shortages.size})`} aria-pressed={onlyShortages}
                                             title={onlyShortages ? 'Mostrar todas las comidas' : 'Solo con falta de stock'}
@@ -270,8 +270,12 @@ export default function Meals() {
                                         </button>}
                                     </div>
                                 </th>
-                                <th scope="col" className="meals-menu-column">Menú</th>
-                                <th scope="col" className="meals-stock-column">Stock</th>
+                                <th scope="col" className="meals-menu-column">
+                                    <span className="meals-column-label"><CalendarDays size={17} aria-hidden="true" />Menú</span>
+                                </th>
+                                <th scope="col" className="meals-stock-column">
+                                    <span className="meals-column-label"><Package size={17} aria-hidden="true" />Stock</span>
+                                </th>
                             </tr>
                         </thead>
                         <tbody>

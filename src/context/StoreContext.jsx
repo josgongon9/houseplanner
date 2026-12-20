@@ -11,6 +11,7 @@ import { DEFAULT_HOUSE_STATS_CATEGORIES, expenseCategories, OTHER_EXPENSE_CATEGO
 import { clearMealStock } from '../lib/mealStockRepository';
 import { queryRows } from '../lib/queryRows';
 import useExpenseHistory from '../hooks/useExpenseHistory';
+import useBankImports from '../hooks/useBankImports';
 import useRecurringSchedule from '../hooks/useRecurringSchedule';
 
 export const StoreContext = createContext();
@@ -23,6 +24,7 @@ export const StoreProvider = ({ children, expensesOpen = true }) => {
     const [userRole, setUserRole] = useState(null);
     const [household, setHousehold] = useState(null); // { id, name, code, createdBy }
     const history = useExpenseHistory(user?.uid, household?.id, expensesOpen);
+    const bankImports = useBankImports(history.historyEnabled ? household.id : null, user?.uid);
     const { expenses, householdMembers } = history;
 
     // Data tied to the household
@@ -651,7 +653,7 @@ export const StoreProvider = ({ children, expensesOpen = true }) => {
 
     return (
         <StoreContext.Provider value={{
-            user, userData, userRole, household, ...history, login, logout,
+            user, userData, userRole, household, ...history, bankImports, login, logout,
             createHousehold, joinHousehold,
             meals, menu, recurringExpenses,
             addMeal, updateMealStock, clearStocks, updateMeal, deleteMeal, setMenuItem, addExpense, updateExpense, deleteExpense, recordPersonalSettlement,

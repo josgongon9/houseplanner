@@ -50,7 +50,12 @@ describe('App', () => {
         await screen.findByRole('heading', { name: /Plan semanal/ }, { timeout: 5000 });
         expect(reads('expenses')).toBe(0);
         expect(reads('users')).toBe(0);
+        expect(reads('households/h/bankExpenseImports')).toBe(0);
         expect(reads('recurringExpenses')).toBe(1);
+        fireEvent.pointerDown(screen.getByRole('link', { name: 'Gastos' }), { button: 0 });
+        expect(reads('expenses')).toBe(1);
+        expect(reads('households/h/bankExpenseImports')).toBe(1);
+        expect(screen.getByRole('heading', { name: /Plan semanal/ })).toBeVisible();
         for (const tab of ['Gastos', 'Comidas', 'Gastos']) {
             fireEvent.click(screen.getByRole('link', { name: tab }));
             await screen.findByRole('heading', { name: tab }, { timeout: 5000 });
@@ -58,5 +63,6 @@ describe('App', () => {
         expect(await screen.findByRole('button', { name: 'Pan' })).toBeVisible();
         expect(reads('expenses')).toBe(1);
         expect(reads('users')).toBe(1);
+        expect(reads('households/h/bankExpenseImports')).toBe(1);
     }, 12000);
 });

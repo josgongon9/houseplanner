@@ -7,16 +7,16 @@ import AppDialog from '../components/AppDialog';
 import './Expenses.css';
 import CommonAccountBalances from '../components/CommonAccountBalances';
 import { cents, isCommonExpense, pendingCents } from '../lib/commonAccount';
-import useBankImports from '../hooks/useBankImports';
 import { flattenBankImports } from '../lib/bankImport';
 import { Plus, ArrowLeft, Landmark, List, TrendingUp, Calendar, User, Users, ArrowRightLeft, Check, X, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Lock, Grid, PieChart as PieChartIcon, Trash, Edit, Divide, Percent, Home, Settings, Palette, Repeat, ToggleLeft, ToggleRight } from 'lucide-react';
 import { format, parseISO, startOfMonth, endOfMonth, subMonths, addMonths, isSameMonth, startOfYear, endOfYear, eachMonthOfInterval, isThisMonth, addYears, subYears } from 'date-fns';
 import { es } from 'date-fns/locale';
 import ExpenseChart from '../components/ExpenseChart';
-import { formatMoney, formatShare } from '../lib/money';
+import { formatMoney } from '../lib/money';
 import { expenseTotalCents, indexExpenses, monthlyStats } from '../lib/expenseSummary';
+import HouseExpenseCharts from '../components/HouseExpenseCharts';
 
-const HouseExpenseCharts = lazy(() => import('../components/HouseExpenseCharts'));
+const noReports = [];
 const BankImports = lazy(() => import('../components/BankImports'));
 
 const settlementTitle = date => `Liquidación ${format(date, 'MMMM', { locale: es })}`;
@@ -76,12 +76,27 @@ const ExpenseEntries = React.memo(function ExpenseEntries({ expenses, membersByI
 });
 
 export default function Expenses() {
-    const { expenses, expensesLoading, expensesError, retryExpenses, addExpense, updateExpense, deleteExpense, recordPersonalSettlement, recurringExpenses, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, householdMembers, user, household, deleteExpenseCategory, updateAllExpenseCategories, updateHouseStatsCategories, updateHouseStatsPeriod, updateHouseStatsCategoryColor, updateHouseStatsPersons } = useStore();
+    const store = useStore();
+    const { expensesLoading, expensesError, retryExpenses } = store;
+    if (expensesLoading || expensesError) {
+        return <main className="app-page expenses-page">
+            <h1 className="app-page-title">Gastos</h1>
+            {expensesError ? <>
+                <p className="app-alert-banner" role="alert">{expensesError}</p>
+                <button className="app-control" type="button" onClick={retryExpenses}>Reintentar</button>
+            </> : <p className="app-loading" role="status">Cargando gastos…</p>}
+        </main>;
+    }
+    return <ExpenseWorkspace store={store} />;
+}
+
+function ExpenseWorkspace({ store }) {
+    const { expenses, bankImports, addExpense, updateExpense, deleteExpense, recordPersonalSettlement, recurringExpenses, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, householdMembers, user, household, deleteExpenseCategory, updateAllExpenseCategories, updateHouseStatsCategories, updateHouseStatsPeriod, updateHouseStatsCategoryColor, updateHouseStatsPersons } = store;
     const [viewMode, setViewMode] = useState('month'); // 'month' | 'year'
     const [activeTab, setActiveTab] = useState('expenses'); // 'expenses' | 'balances' | 'charts' | 'house'
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const selectedMonth = format(currentMonth, 'yyyy-MM');
-    const { reports: bankReports, loading: bankLoading, error: bankError } = useBankImports(household?.id, user?.uid);
+    const { reports: bankReports = noReports, loading: bankLoading, error: bankError } = bankImports ?? {};
     const categories = expenseCategories(household);
     const membersById = useMemo(() => new Map(householdMembers.map(member => [member.id, member])), [householdMembers]);
     const categoriesById = useMemo(() => new Map(categories.map(item => [item.id, item])), [categories]);
@@ -502,20 +517,14 @@ export default function Expenses() {
             end = endOfYear(currentMonth);
         }
 
+        const now = new Date();
         return eachMonthOfInterval({ start, end }).map(month => ({
+            future: month > now,
             name: format(month, start.getFullYear() === end.getFullYear() ? 'MMM' : 'MMM yy', { locale: es }),
             period: format(month, 'MMMM yyyy', { locale: es }),
             ...monthlyStats([...expensesFor(month), ...bankFor(month)], statsCategoryIds, household?.houseStatsPersons ?? []),
         }));
     }, [activeTab, expensesFor, bankFor, currentMonth, statsCategoryIds, customPeriod, household?.houseStatsPeriod, household?.houseStatsPersons]);
-
-    const statsSummary = useMemo(() => {
-        const totals = {};
-        for (const id of [...statsCategoryIds, 'absoluteTotal']) {
-            totals[id] = yearUtilityData.reduce((sum, row) => sum + cents(row[id]), 0) / 100;
-        }
-        return totals;
-    }, [yearUtilityData, statsCategoryIds]);
 
     const splitControls = (chargeTo === 'people' && <>
                                     {/* Split Mode Toggle */}
@@ -598,20 +607,10 @@ export default function Expenses() {
 
                                     </>);
 
-    if (expensesLoading || expensesError) {
-        return <main className="app-page expenses-page">
-            <h1 className="app-page-title">Gastos</h1>
-            {expensesError ? <>
-                <p className="app-alert-banner" role="alert">{expensesError}</p>
-                <button className="app-control" type="button" onClick={retryExpenses}>Reintentar</button>
-            </> : <p className="app-loading" role="status">Cargando gastos…</p>}
-        </main>;
-    }
-
     return (
         <main className="app-page expenses-page">
-            <header className="app-page-header expenses-header">
-                <h1 className="app-page-title sr-only sm:not-sr-only">Gastos</h1>
+            <header className={`app-page-header expenses-header${activeTab === 'house' ? '' : ' app-panel expense-summary'}`}>
+                <h1 className="app-page-title sr-only min-[800px]:not-sr-only">Gastos</h1>
                 {activeTab === 'house' ? (
                     <>
                         <button className="app-control" onClick={() => setActiveTab('expenses')} title="Volver">
@@ -626,52 +625,44 @@ export default function Expenses() {
                             </div>}
                     </>
                 ) : (
-                    <div className="app-panel expense-period">
-                        <button
-                            onClick={() => setCurrentMonth(viewMode === 'year' ? subYears(currentMonth, 1) : subMonths(currentMonth, 1))}
-                            aria-label={viewMode === 'year' ? 'Año anterior' : 'Mes anterior'}
-                            className="app-control"
-                        >
-                            <ChevronLeft size={20} />
-                        </button>
-                        <div className="expense-period-info">
+                    <>
+                        <div className="expense-period" role="group" aria-label={viewMode === 'year' ? 'Año de gastos' : 'Mes de gastos'}>
                             <button
-                                onClick={() => setCurrentMonth(new Date())}
-                                className="expense-date"
+                                onClick={() => setCurrentMonth(viewMode === 'year' ? subYears(currentMonth, 1) : subMonths(currentMonth, 1))}
+                                aria-label={viewMode === 'year' ? 'Año anterior' : 'Mes anterior'}
+                                className="app-control"
                             >
-                                {viewMode === 'year' ? format(currentMonth, 'yyyy') : <><span className="expense-month-long">{format(currentMonth, 'MMMM', { locale: es })}</span><span className="expense-month-short">{format(currentMonth, 'MMM', { locale: es })}</span> {format(currentMonth, 'yyyy')}</>}
-                                {!isSameMonth(currentMonth, new Date()) && (
-                                    <span className="bg-primary/10 text-primary text-xs px-2 py-0.5 rounded-lg border border-primary/30">
-                                        Hoy
-                                    </span>
-                                )}
+                                <ChevronLeft size={20} />
                             </button>
-                            {viewMode === 'month' && (
-                                <div className="expense-total">
-                                    <span className="text-xs text-primary font-bold tabular-nums">
-                                        Total: {formatMoney(totalMonthly)}
-                                    </span>
-                                    {isMonthSettled && (
-                                        <span className="text-[10px] text-green-400 font-bold bg-green-500/10 px-2 py-0.5 rounded-full border border-green-500/30 flex items-center gap-1">
-                                            <Lock size={10} /> CERRADO
-                                        </span>
+                            <h2>
+                                <button
+                                    onClick={() => setCurrentMonth(new Date())}
+                                    className="expense-date"
+                                >
+                                    {format(currentMonth, viewMode === 'year' ? 'yyyy' : 'MMMM yyyy', { locale: es })}
+                                    {(viewMode === 'year' ? currentMonth.getFullYear() !== today.getFullYear() : !isSameMonth(currentMonth, today)) && (
+                                        <span className="expense-today">Hoy</span>
                                     )}
-                                </div>
-                            )}
-                            {viewMode === 'year' && (
-                                <p className="text-xs text-slate-400">
-                                    Media mensual <strong className="ml-1 text-slate-200">{averageMonthlyExpense === null ? '—' : formatMoney(averageMonthlyExpense)}</strong>
-                                </p>
+                                </button>
+                            </h2>
+                            <button
+                                onClick={() => setCurrentMonth(viewMode === 'year' ? addYears(currentMonth, 1) : addMonths(currentMonth, 1))}
+                                aria-label={viewMode === 'year' ? 'Año siguiente' : 'Mes siguiente'}
+                                className="app-control"
+                            >
+                                <ChevronRight size={20} />
+                            </button>
+                        </div>
+                        <div className="expense-total" aria-live="polite" aria-atomic="true">
+                            <p>{viewMode === 'year' ? 'Media mensual' : 'Total del mes'}
+                                <strong>{viewMode === 'month' ? formatMoney(totalMonthly)
+                                    : averageMonthlyExpense === null ? '—' : formatMoney(averageMonthlyExpense)}</strong>
+                            </p>
+                            {viewMode === 'month' && isMonthSettled && (
+                                <span className="expense-closed"><Lock size={12} aria-hidden="true" /> CERRADO</span>
                             )}
                         </div>
-                        <button
-                            onClick={() => setCurrentMonth(viewMode === 'year' ? addYears(currentMonth, 1) : addMonths(currentMonth, 1))}
-                            aria-label={viewMode === 'year' ? 'Año siguiente' : 'Mes siguiente'}
-                            className="app-control"
-                        >
-                            <ChevronRight size={20} />
-                        </button>
-                    </div>
+                    </>
                 )}
                 <div className="app-toolbar-actions">
                     {activeTab === 'house' ? (
@@ -983,31 +974,14 @@ export default function Expenses() {
                     {/* === HOUSE STATISTICS VIEW === */}
                     {activeTab === 'house' && (
                         <div className="animate-in slide-in-from-right-4">
-                            <section className="app-panel expense-statistics" aria-label="Estadísticas de la Casa">
-                                <div className="expense-statistics-heading">
-                                    <h2>Estadísticas de la casa</h2>
-                                    {!!yearUtilityData.length && <strong>{formatMoney(statsSummary.absoluteTotal)}</strong>}
-                                </div>
+                            <section className="expense-statistics" aria-label="Estadísticas de la Casa">
+                                <h2>Estadísticas de la casa</h2>
                                 {!yearUtilityData.length ? (
                                     <p className="app-alert-banner" role="alert">Revisa las fechas del periodo.</p>
-                                ) : !yearUtilityData.some(month => month.absoluteTotal) ? (
-                                    <p className="app-empty">Sin gastos en este periodo.</p>
+                                ) : !yearUtilityData.some(month => month.absoluteTotal || statsCategories.some(cat => month[cat.id])) ? (
+                                    <p className="app-panel app-empty">Sin gastos en este periodo.</p>
                                 ) : (
-                                    <>
-                                        {statsCategories.length > 0 && <dl className="expense-stats-key">
-                                            {statsCategories.map(cat => (
-                                                <div key={cat.id}>
-                                                    <dt><span className="expense-swatch" style={{ backgroundColor: cat.color }} />{cat.name}</dt>
-                                                    <dd>{formatMoney(statsSummary[cat.id])}
-                                                        {statsSummary.absoluteTotal > 0 && <small>{formatShare(statsSummary[cat.id] / statsSummary.absoluteTotal)}</small>}
-                                                    </dd>
-                                                </div>
-                                            ))}
-                                        </dl>}
-                                        <Suspense fallback={<p role="status" className="app-empty">Cargando gráficos…</p>}>
-                                            <HouseExpenseCharts months={yearUtilityData} categories={statsCategories} />
-                                        </Suspense>
-                                    </>
+                                    <HouseExpenseCharts months={yearUtilityData} categories={statsCategories} />
                                 )}
                             </section>
 

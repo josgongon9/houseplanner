@@ -103,20 +103,25 @@
 .meals-inventory thead th {
     padding: 7px 8px;
     text-align: right;
-    font-size: .75rem;
-    font-weight: 650;
+    font-size: clamp(1rem, 2.2vw, 1.125rem);
+    font-weight: 700;
+    letter-spacing: -.015em;
+    line-height: 1.25;
 }
 
 .meals-inventory thead th:first-child {
-    padding-inline-start: 12px;
+    padding-inline-start: 14px;
     text-align: left;
 }
 
-.meals-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.meals-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.meals-column-label { display: inline-flex; gap: 6px; align-items: center; vertical-align: middle; }
+.meals-column-label svg { flex: none; }
 .meals-shortage-filter {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    font-size: .8125rem;
     min-height: 32px;
     padding: 3px 8px;
     margin-block: -4px;
@@ -130,7 +135,7 @@
 .meals-no-results button { margin-top: 10px; }
 
 .meals-menu-column {
-    width: clamp(48px, 15vw, 86px);
+    width: clamp(86px, 18vw, 108px);
 }
 
 .meals-stock-column {
@@ -238,6 +243,11 @@
     flex-wrap: wrap;
     justify-content: space-between;
     gap: 8px;
+}
+
+@media (max-width: 374px) {
+    .meals-column-label svg { display: none; }
+    .meals-menu-column { width: 64px; }
 }
 
 @media (max-width: 400px) {

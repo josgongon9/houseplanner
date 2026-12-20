@@ -6,15 +6,16 @@ import { DeviceTheme } from './context/Theme';
 import BottomNav from './components/BottomNav';
 import Login from './pages/Login';
 import { LeavePageWarning } from './hooks/useLeavePageWarning';
+import { pageImports, preloadPage, whenIdle } from './lib/pageImports';
 
-const Planner = lazy(() => import('./pages/Planner'));
-const Meals = lazy(() => import('./pages/Meals'));
-const Admin = lazy(() => import('./pages/Admin'));
-const Expenses = lazy(() => import('./pages/Expenses'));
+const Planner = lazy(pageImports['/']);
+const Meals = lazy(pageImports['/meals']);
+const Admin = lazy(pageImports['/admin']);
+const Expenses = lazy(pageImports['/expenses']);
 const HouseholdSetup = lazy(() => import('./pages/HouseholdSetup'));
-const Profile = lazy(() => import('./pages/Profile'));
-const Finances = lazy(() => import('./pages/Finances'));
-const House = lazy(() => import('./pages/House'));
+const Profile = lazy(pageImports['/profile']);
+const Finances = lazy(pageImports['/finances']);
+const House = lazy(pageImports['/house']);
 const PlannerPreview = import.meta.env.DEV ? lazy(() => import('./dev/PlannerPreview')) : null;
 
 function Loading({ fullScreen = false }) {
@@ -46,6 +47,21 @@ function ProtectedRoute({ requireAdmin = false }) {
     return <AppLayout><Outlet /></AppLayout>;
 }
 
+// Inside Suspense so downloads start only after the current page is ready.
+function WarmPages() {
+    const { pathname } = useLocation();
+    const { userData } = useStore();
+    useEffect(() => {
+        const pages = ['/expenses', '/', '/meals'];
+        if (userData?.financeEnabled) pages.push('/finances');
+        if (userData?.houseEnabled) pages.push('/house');
+        const cancel = pages.filter(path => path !== pathname)
+            .map((path, i) => whenIdle(() => preloadPage(path), 600 + i * 800));
+        return () => cancel.forEach(stop => stop());
+    }, [pathname, userData?.financeEnabled, userData?.houseEnabled]);
+    return null;
+}
+
 export function AppLayout({ children }) {
     const { pathname } = useLocation();
     const [exitWarning, setExitWarning] = useState('');
@@ -59,7 +75,7 @@ export function AppLayout({ children }) {
             <BottomNav exitWarning={exitWarning} />
             <div className="app-content">
                 <LeavePageWarning.Provider value={setExitWarning}>
-                    <Suspense fallback={<Loading />}>{children}</Suspense>
+                    <Suspense fallback={<Loading />}>{children}<WarmPages /></Suspense>
                 </LeavePageWarning.Provider>
             </div>
         </div>

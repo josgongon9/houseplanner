@@ -4,8 +4,10 @@ import Expenses from '../pages/Expenses';
 import * as StoreContext from '../context/StoreContext';
 import * as bankImportRepository from '../lib/bankImportRepository';
 import { bankEntryKey } from '../lib/bankImport';
-import useBankImports from '../hooks/useBankImports';
-vi.mock('../hooks/useBankImports', () => ({ default: vi.fn(() => ({ reports: [], loading: false, error: '' })) }));
+
+const expectMonthlyTotal = amount => {
+    expect(within(screen.getByText('Total del mes')).getByText(amount)).toBeVisible();
+};
 
 // Mock the context hook
 vi.mock('../context/StoreContext', () => ({
@@ -14,7 +16,6 @@ vi.mock('../context/StoreContext', () => ({
 
 describe('Expenses Financial Core', () => {
     afterEach(() => {
-        useBankImports.mockReturnValue({ reports: [], loading: false, error: '' });
         vi.useRealTimers();
         vi.restoreAllMocks();
     });
@@ -138,19 +139,19 @@ describe('Expenses Financial Core', () => {
         const view = render(<Expenses />);
         fireEvent.click(screen.getByText(/Saldos/i));
         expect(screen.getByText('+40.00€')).toBeInTheDocument();
-        expect(screen.getByText('Total: 80,00 €')).toBeInTheDocument();
+        expectMonthlyTotal('80,00 €');
         StoreContext.useStore.mockReturnValue({ ...store, expenses: [{ ...expense, chargeTo: 'common', payerId: 'u2' }] });
         view.rerender(<Expenses />);
         const cm = within(screen.getByRole('region', { name: 'Reembolsos de la cuenta común' }));
         expect(cm.getByText('+80.00€')).toBeInTheDocument();
         expect(screen.queryByText('+40.00€')).not.toBeInTheDocument();
-        expect(screen.getByText('Total: 80,00 €')).toBeInTheDocument();
+        expectMonthlyTotal('80,00 €');
         StoreContext.useStore.mockReturnValue({ ...store, expenses: [{ ...expense, chargeTo: 'people', splitMode: 'custom', customAmounts: { u1: 20, u2: 60 } }] });
         view.rerender(<Expenses />);
         expect(cm.queryByText('+80.00€')).not.toBeInTheDocument();
         expect(screen.getByText('+60.00€')).toBeInTheDocument();
         expect(screen.getByText('-60.00€')).toBeInTheDocument();
-        expect(screen.getByText('Total: 80,00 €')).toBeInTheDocument();
+        expectMonthlyTotal('80,00 €');
     });
 
     it('retains previous personal settlements when moving their original expense to CM', () => {
@@ -164,7 +165,7 @@ describe('Expenses Financial Core', () => {
         expect(screen.getByText('+80.00€')).toBeInTheDocument();
         expect(screen.getByText('-40.00€')).toBeInTheDocument();
         expect(screen.getByText('+40.00€')).toBeInTheDocument();
-        expect(screen.getByText('Total: 80,00 €')).toBeInTheDocument();
+        expectMonthlyTotal('80,00 €');
     });
 
     it('edits a CM expense into a personal expense using a custom split', async () => {
@@ -274,9 +275,9 @@ describe('Expenses Financial Core', () => {
         const generateRecurringExpenses = vi.fn();
         StoreContext.useStore.mockReturnValue({ expenses: [], recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' }, generateRecurringExpenses });
         render(<Expenses />);
-        const monthButton = screen.getByRole('button', { name: 'septiembre 2026' });
-        const navigation = monthButton.parentElement.parentElement;
-        fireEvent.click(navigation.querySelectorAll('button')[2]);
+        const navigation = within(screen.getByRole('group', { name: 'Mes de gastos' }));
+        expect(navigation.getByRole('heading', { name: 'septiembre 2026' })).toBeVisible();
+        fireEvent.click(navigation.getByRole('button', { name: 'Mes siguiente' }));
         expect(screen.getByRole('button', { name: /octubre 2026/i })).toBeInTheDocument();
         expect(generateRecurringExpenses).not.toHaveBeenCalled();
     });
@@ -285,17 +286,18 @@ describe('Expenses Financial Core', () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date(2026, 10, 26));
         const manual = { title: 'Manual', payerId: 'u1', splitAmong: ['u1', 'u2'], category: 'groceries' };
-        StoreContext.useStore.mockReturnValue({ expenses: [
+        const store = { expenses: [
             { ...manual, id: 'october', amount: 50, date: '2026-10-30' },
             { ...manual, id: 'november', amount: 316, date: '2026-11-25' }
-        ], recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' } });
+        ], recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' } };
+        const setBankImports = bankImports => StoreContext.useStore.mockReturnValue({ ...store, bankImports });
         const reports = [{ id: 'report', fileName: '2026-11-25-informe.xlsx', entries: [
             { title: 'Banco septiembre', amount: 47.79, category: 'groceries', date: '2026-09-30' },
             { title: 'Banco octubre', amount: 899.69, category: 'groceries', date: '2026-10-30' }
         ] }];
-        useBankImports.mockReturnValue({ reports, loading: false, error: '' });
+        setBankImports({ reports, loading: false, error: '' });
         const view = render(<Expenses />);
-        expect(screen.getByText('Total: 316,00 €')).toBeInTheDocument();
+        expectMonthlyTotal('316,00 €');
         fireEvent.click(screen.getByRole('button', { name: 'Cuenta común (0)' }));
         expect(await screen.findByText('Sin movimientos este mes')).toBeInTheDocument();
         expect(screen.queryByRole('heading', { name: 'Ficheros importados' })).not.toBeInTheDocument();
@@ -304,11 +306,11 @@ describe('Expenses Financial Core', () => {
         const october = screen.getByRole('button', { name: /^octubre 2026 · 899,69\s€$/ });
         fireEvent.click(october);
         expect(october).toHaveAttribute('aria-current', 'date');
-        expect(screen.getByText('Total: 949,69 €')).toBeInTheDocument();
+        expectMonthlyTotal('949,69 €');
         expect(screen.getByText('Banco octubre')).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole('button', { name: /^septiembre 2026 · 47,79\s€$/ }));
-        expect(screen.getByText('Total: 47,79 €')).toBeInTheDocument();
+        expectMonthlyTotal('47,79 €');
         expect(screen.getByText('Banco septiembre')).toBeInTheDocument();
         expect(screen.queryByText('Banco octubre')).not.toBeInTheDocument();
 
@@ -323,17 +325,17 @@ describe('Expenses Financial Core', () => {
         fireEvent.click(saveDate);
         expect(await screen.findByRole('alert')).toHaveTextContent('Sin conexión');
         expect(date).toHaveValue('2026-11-02');
-        expect(screen.getByText('Total: 47,79 €')).toBeInTheDocument();
+        expectMonthlyTotal('47,79 €');
 
         fireEvent.click(saveDate);
         expect(await screen.findByText('Movimiento trasladado a noviembre 2026')).toBeInTheDocument();
         expect(update).toHaveBeenLastCalledWith('h1', 'report', { index: 0, entryKey: bankEntryKey(reports[0].entries[0]), createdAt: undefined }, { date: '2026-11-02' });
-        useBankImports.mockReturnValue({ reports: [{ ...reports[0], entries: [
+        setBankImports({ reports: [{ ...reports[0], entries: [
             { ...reports[0].entries[0], originalDate: '2026-09-30', date: '2026-11-02' },
             reports[0].entries[1],
         ] }], loading: false, error: '' });
         view.rerender(<Expenses />);
-        expect(screen.getByText('Total: 0,00 €')).toBeInTheDocument();
+        expectMonthlyTotal('0,00 €');
         expect(screen.queryByText('Banco septiembre')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: reports[0].fileName })).not.toBeInTheDocument();
 
@@ -341,7 +343,7 @@ describe('Expenses Financial Core', () => {
         fireEvent.click(nextMonth);
         fireEvent.click(nextMonth);
         fireEvent.click(screen.getByRole('button', { name: /^noviembre 2026 · 47,79\s€$/ }));
-        expect(screen.getByText('Total: 363,79 €')).toBeInTheDocument();
+        expectMonthlyTotal('363,79 €');
         expect(screen.getByRole('button', { name: 'Editar fecha de Banco septiembre' })).toHaveTextContent('02/11/2026');
 
         fireEvent.click(screen.getByRole('button', { name: /^octubre 2026 · 899,69\s€$/ }));
@@ -352,9 +354,9 @@ describe('Expenses Financial Core', () => {
         expect(screen.getByText('+25.00€')).toBeInTheDocument();
         expect(screen.getByText('-25.00€')).toBeInTheDocument();
         expect(screen.queryByText('Ex-miembro')).not.toBeInTheDocument();
-        useBankImports.mockReturnValue({ reports: [], loading: false, error: '' });
+        setBankImports({ reports: [], loading: false, error: '' });
         view.rerender(<Expenses />);
-        expect(screen.getByText('Total: 50,00 €')).toBeInTheDocument();
+        expectMonthlyTotal('50,00 €');
         expect(screen.getByText('+25.00€')).toBeInTheDocument();
     });
 
@@ -365,11 +367,11 @@ describe('Expenses Financial Core', () => {
         StoreContext.useStore.mockReturnValue({ expenses: [
             { id: 'manual', amount: 50, payerId: 'u1', splitAmong: ['u1', 'u2'], category: 'groceries', date },
             { id: 'settlement', amount: 25, payerId: 'u2', splitAmong: ['u1'], category: 'settlement', date }
-        ], recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' } });
-        useBankImports.mockReturnValue({ reports: [{ id: 'report', entries: [{ title: 'Banco', amount: 1000, category: 'other', date }] }], loading: false, error: '' });
+        ], recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' },
+        bankImports: { reports: [{ id: 'report', entries: [{ title: 'Banco', amount: 1000, category: 'other', date }] }] } });
         render(<Expenses />);
         expect(screen.getByText('CERRADO')).toBeInTheDocument();
-        expect(screen.getByText('Total: 1050,00 €')).toBeInTheDocument();
+        expectMonthlyTotal('1050,00 €');
         fireEvent.click(screen.getByText(/Saldos/i));
         expect(screen.getByText(/Todo cuadrado/i)).toBeInTheDocument();
     });
@@ -550,7 +552,7 @@ describe('Expenses Financial Core', () => {
 
         fireEvent.click(container.querySelector('.lucide-chevron-left').closest('button'));
         expect(balances.getByText(/Todo cuadrado/i)).toBeInTheDocument();
-        expect(screen.getByText('Total: 50,00 €')).toBeInTheDocument();
+        expectMonthlyTotal('50,00 €');
         fireEvent.click(screen.getByRole('button', { name: 'Listado (2)' }));
         expect(screen.getByText('Liquidación octubre')).toBeInTheDocument();
     });
@@ -593,7 +595,7 @@ describe('Expenses Financial Core', () => {
             recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' },
         });
         render(<Expenses />);
-        expect(screen.getByText('Total: 0,01 €')).toBeInTheDocument();
+        expectMonthlyTotal('0,01 €');
         expect(screen.getByRole('button', { name: /Jose\s*0,01\s€/i })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /Maria\s*0,00\s€/i })).toBeInTheDocument();
         fireEvent.click(screen.getByText(/Saldos/i));
@@ -638,15 +640,12 @@ describe('Expenses Financial Core', () => {
                 { ...expense, id: 'last-year', amount: 120.11, date: '2025-12-31' },
             ],
             recurringExpenses: [], householdMembers: members, user: { uid: 'u1' }, household: { id: 'h1' },
-        });
-        useBankImports.mockReturnValue({
-            reports: [{ id: 'report', entries: [
+            bankImports: { reports: [{ id: 'report', entries: [
                 { category: 'other', amount: 51.01, date: '2026-02-09' },
                 { category: 'other', amount: 0.02, date: '2026-04-20' },
                 { category: 'cm_reimbursement', amount: 90, date: '2026-04-20' },
                 { category: 'other', amount: 12.89, date: '2025-12-24' },
-            ] }],
-            loading: false, error: '',
+            ] }] },
         });
         const { container } = render(<Expenses />);
         fireEvent.click(screen.getByRole('button', { name: 'Ver Año' }));

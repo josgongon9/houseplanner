@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import Avatar from './Avatar';
 import { formatMoney, formatShare } from '../lib/money';
 
-export default function ExpenseChart({ title, icon: Icon, data, total }) {
+export default function ExpenseChart({ title, icon: Icon, data, total, children }) {
     const [pinned, setPinned] = useState(null);
     const [hovered, setHovered] = useState(null);
     const active = hovered ?? pinned;
@@ -15,9 +15,10 @@ export default function ExpenseChart({ title, icon: Icon, data, total }) {
     return (
         <section className="app-panel expense-chart" aria-label={title}>
             <h3><Icon size={18} aria-hidden="true" />{title}</h3>
-            <div className="expense-donut" aria-hidden="true">
+            {children}
+            {sum > 0 && data.every(item => item.value >= 0) && <div className="expense-donut" aria-hidden="true">
                 <svg viewBox="0 0 160 160" onPointerLeave={() => setHovered(null)}>
-                    {data.map(item => {
+                    {data.filter(item => item.value > 0).map(item => {
                         const length = item.value / sum * 100;
                         const start = offset;
                         offset += length;
@@ -34,11 +35,12 @@ export default function ExpenseChart({ title, icon: Icon, data, total }) {
                     <span>{selected ? share(selected.value) : 'Total'}</span>
                     <strong>{formatMoney(selected?.value ?? total)}</strong>
                 </div>
-            </div>
+            </div>}
             <ul onPointerLeave={() => setHovered(null)}>
                 {data.map(item => (
                     <li key={item.id}>
                         <button type="button" aria-pressed={pinned === item.id} data-active={active === item.id}
+                            aria-label={`${item.name} ${formatMoney(item.value)} · ${share(item.value)}`}
                             onPointerEnter={event => { if (event.pointerType === 'mouse') setHovered(item.id); }}
                             onClick={() => { setHovered(null); setPinned(item.id === pinned ? null : item.id); }}>
                             <span className="expense-swatch" style={{ backgroundColor: item.color }} aria-hidden="true" />

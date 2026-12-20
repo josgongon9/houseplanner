@@ -81,7 +81,7 @@
 
 [data-palette=material] :is(.app-page, .plan) { gap: 16px; padding-top: 20px; }
 [data-palette=material] :is(.app-page-title, .plan-period-heading h1, .plan-day-heading h2) {
-    font-weight: 600;
+    font-weight: 700;
     letter-spacing: -.02em;
 }
 [data-palette=material] :is(.app-panel, .plan-panel, .plan-day-card, .house-inventory, .house-stats, .login-card) {
@@ -125,7 +125,7 @@
     background: var(--primary-container);
     color: var(--on-container);
 }
-[data-palette=material] .meals-inventory thead th { padding-block: 13px; }
+[data-palette=material] .meals-inventory thead th { padding-block: 11px; }
 [data-palette=material] .meals-entry { gap: 5px; padding: 10px 6px 10px 14px; }
 [data-palette=material] .meals-entry-name { font-weight: 600; }
 [data-palette=material] .meals-entry-type {
@@ -350,7 +350,6 @@ body:has(.house-overlay) { overflow: hidden; }
     [data-palette=material] .meals-stock-column { width: 126px; }
     [data-palette=material] .meals-stock-warning { width: fit-content; margin-left: auto; padding-inline: 8px; }
     [data-palette=material] .expense-row { padding-inline: 18px; gap: 12px; }
-    [data-palette=material] .expense-period { container-type: inline-size; }
     [data-palette=material] .expense-charts { container-type: inline-size; }
     [data-palette=material] .expense-chart { align-self: stretch; padding: 16px; }
     [data-palette=material] .expense-chart li + li { border-top: 1px solid var(--app-line); }
@@ -396,12 +395,6 @@ body:has(.house-overlay) { overflow: hidden; }
     [data-palette=material] .finance-distribution > :first-child { grid-column: 1 / -1; }
     [data-palette=material] .finance-distribution figure { grid-template-columns: 1fr; grid-row: span 2; }
     [data-palette=material] .finance-distribution > button { grid-column: 2; }
-}
-
-@container (max-width: 345px) {
-    [data-palette=material] .expense-period-info { flex-direction: column; gap: 1px; }
-    [data-palette=material] .expense-date { min-height: 0; font-size: .875rem; }
-    [data-palette=material] .expense-total > span:first-child { font-size: .8125rem; }
 }
 
 @container (min-width: 962px) {

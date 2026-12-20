@@ -153,10 +153,10 @@
 .finance-annual { padding: 3px 8px; overflow-x: auto; }
 .finance-annual table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: clamp(.74rem, 1.9vw, .9rem); }
 .finance-annual th, .finance-annual td { padding: 2px 4px; border-bottom: 1px solid var(--app-line); text-align: right; }
-.finance-annual thead th { padding-block: 8px; }
+.finance-annual thead th { padding-block: 12px; font-size: clamp(.875rem, 2vw, 1rem); font-weight: 700; }
 .finance-annual th:first-child { text-align: left; }
 .finance-annual tbody tr:last-child > * { border-bottom: 0; }
-.finance-annual thead { color: var(--app-muted); }
+.finance-annual thead { color: var(--app-text); }
 .finance-annual button { min-height: 40px; padding: 2px 3px; border-radius: 6px; text-align: left; text-transform: capitalize; }
 .finance-annual tbody tr { position: relative; }
 .finance-annual button::after { content: ''; position: absolute; inset: 0; }

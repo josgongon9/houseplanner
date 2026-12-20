@@ -1,20 +1,38 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { db, collection, onSnapshot, orderBy, query, where } from '../lib/firebase';
 import { queryRows } from '../lib/queryRows';
+import { whenIdle } from '../lib/pageImports';
 
 const empty = [];
 
-// Defer the two large lists until Gastos opens, then keep them live across tab changes.
+const recentVisit = 'houseplanner.lastExpenses';
+const week = 7 * 24 * 60 * 60 * 1000;
+
+// Keep one subscription per household. Only warm data for a recent visitor.
 export default function useExpenseHistory(userId, householdId, open) {
     const [openedFor, setOpenedFor] = useState(null);
     const [retry, setRetry] = useState(0);
     const [result, setResult] = useState(null);
     const scope = userId && householdId ? `${userId}/${householdId}` : null;
+    const prepareExpenses = useCallback(() => setOpenedFor(scope), [scope]);
+    const enabled = Boolean(scope && (open || openedFor === scope));
     useEffect(() => {
         if (open || !scope) setOpenedFor(scope);
-    }, [open, scope]);
+        if (!scope) return;
+        try {
+            if (open) {
+                localStorage.setItem(recentVisit, JSON.stringify({ scope, time: Date.now() }));
+            } else if (!enabled) {
+                const last = JSON.parse(localStorage.getItem(recentVisit));
+                if (last?.scope === scope && Date.now() - last.time < week) {
+                    return whenIdle(prepareExpenses, 1500);
+                }
+            }
+        } catch {
+            // Browsers with storage disabled still load on navigation.
+        }
+    }, [open, scope, enabled, prepareExpenses]);
 
-    const enabled = scope && (open || openedFor === scope);
     const request = useMemo(() => enabled ? { householdId, userId, retry } : null,
         [enabled, householdId, userId, retry]);
 
@@ -44,6 +62,8 @@ export default function useExpenseHistory(userId, householdId, open) {
 
     const current = result?.request === request ? result : null;
     return {
+        prepareExpenses,
+        historyEnabled: enabled,
         expenses: current?.expenses ?? empty,
         householdMembers: current?.members ?? empty,
         expensesLoading: Boolean(request && !current?.error && (!current?.expenses || !current?.members)),

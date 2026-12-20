@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { addDays, format, startOfWeek } from 'date-fns';
+import { addDays, format, startOfWeek, subMonths } from 'date-fns';
 import { useLocation } from 'react-router-dom';
 import PaletteBar from './PaletteBar';
 import { StoreContext } from '../context/StoreContext';
@@ -63,11 +63,15 @@ export default function PlannerPreview({ Layout }) {
         savings: [{ id: 'balance', name: 'Saldo inicial', amount: 860000, date: format(new Date(), 'yyyy-MM-dd') }],
         goals: [{ id: 'goal', name: 'Equipar salón', amount: 145000, date: format(addDays(new Date(), 70), 'yyyy-MM-dd') }],
     }));
-    const [expenses, setExpenses] = useState(() => [89.72, 32.5, 58.2].map((amount, index) => ({
-        id: `expense-${index}`, title: ['Compra semanal', 'Internet', 'Cena'][index], amount,
-        date: format(new Date(), 'yyyy-MM-dd'), category: ['groceries', 'home', 'dining'][index],
+    const [expenses, setExpenses] = useState(() => [
+        [89.72, 32.5, 58.2], [101, 42, 72], [116, 35, 38], [88, 44, 21], [135, 32, 90],
+        [108, 36, 67], [71, 35, 44], [99, 61, 58], [96, 33, 39], [125, 38, 71],
+        [91, 52, 50], [84, 36, 29], [114, 39, 61],
+    ].flatMap((values, offset) => values.map((amount, index) => ({
+        id: `expense-${offset}-${index}`, title: ['Compra semanal', 'Internet', 'Cena'][index], amount,
+        date: format(subMonths(new Date(), offset), 'yyyy-MM-dd'), category: ['groceries', 'home', 'dining'][index],
         payerId: index === 1 ? 'example-partner' : 'example-user', chargeTo: 'people', splitAmong: ['example-user', 'example-partner'],
-    })));
+    }))));
     const update = (entries, record) => [...entries.filter(item => item.id !== record.id), record];
     const noWrite = async () => { throw new Error('Esta acción requiere un hogar conectado.'); };
     const data = {

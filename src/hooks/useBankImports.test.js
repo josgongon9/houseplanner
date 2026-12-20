@@ -3,7 +3,6 @@ import { act, renderHook } from '@testing-library/react';
 import useBankImports from './useBankImports';
 import { onSnapshot } from '../lib/firebase';
 vi.mock('../lib/firebase', () => ({ db: {}, collection: (_, ...parts) => parts.join('/'), onSnapshot: vi.fn() }));
-vi.mock('../lib/bankImportRepository', () => ({ bankImportsPath: id => ['households', id, 'bankExpenseImports'] }));
 
 describe('Household isolation of bank reports', () => {
     beforeEach(() => vi.resetAllMocks());

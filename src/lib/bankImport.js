@@ -147,11 +147,19 @@ export function bankEntryCategory(category, categories) {
 }
 
 export function flattenBankImports(imports, categories) {
-    return imports.flatMap(report => report.entries.map((entry, index) => ({
-        ...entry,
-        category: categories ? bankEntryCategory(entry.category, categories) : entry.category,
-        id: `${report.id}-${index}`,
-        importId: report.id,
-        source: 'bank',
-    }))).filter(isBankExpense);
+    const resolved = new Map();
+    const expenses = [];
+    for (const report of imports) {
+        report.entries.forEach((entry, index) => {
+            if (!isBankExpense(entry)) return;
+            if (!resolved.has(entry.category)) {
+                resolved.set(entry.category, categories ? bankEntryCategory(entry.category, categories) : entry.category);
+            }
+            expenses.push({
+                ...entry, category: resolved.get(entry.category),
+                id: `${report.id}-${index}`, importId: report.id, source: 'bank',
+            });
+        });
+    }
+    return expenses;
 }

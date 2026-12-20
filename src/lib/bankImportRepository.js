@@ -1,8 +1,7 @@
 import { collection, db, doc, getDocsFromServer, runTransaction } from './firebase';
 import { bankDate, bankEntryKey, bankReportId, bankReportNameId, duplicateBankFileNameMessage, prepareBankImportCategories } from './bankImport';
 import { expenseCategories } from './expenseCategories';
-
-export const bankImportsPath = householdId => ['households', householdId, 'bankExpenseImports'];
+import { bankImportsPath } from './bankImportsPath';
 
 async function loadBankImportNames(path) {
     const snapshot = await getDocsFromServer(collection(db, ...path));

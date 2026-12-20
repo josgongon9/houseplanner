@@ -41,14 +41,14 @@
     align-items: center;
     font-size: .875rem;
 }
-.house-table-head button { padding: 5px 3px; border: 0; justify-content: space-between; text-align: left; font-size: .8rem; }
+.house-table-head button { padding: 5px 3px; border: 0; justify-content: space-between; text-align: left; font: inherit; }
 .house-table-head button[aria-pressed=true] { color: var(--app-accent); }
 .house-category-tag { color: var(--app-muted); font-size: .8rem; }
 .house-field select.house-status-filter.house-have { color: #6ee7b7; border-color: #059669; background: #064e3b; }
 .house-field select.house-status-filter.house-pending { color: #fdba74; border-color: #c2410c; background: #431407; }
 .house-field select.house-status-filter.house-gift { color: #93c5fd; border-color: #2563eb; background: #172554; }
 .house-status-filter option { background: var(--app-bg); color: var(--app-text); }
-.house-table-head { padding-block: 0; background: var(--app-raised); color: var(--app-muted); font-size: .8rem; }
+.house-table-head { padding-block: 3px; background: var(--app-raised); color: var(--app-text); font-size: .9375rem; font-weight: 700; }
 .house-item + .house-item { border-top: 1px solid var(--app-line); }
 .house-item > div { min-width: 0; overflow-wrap: anywhere; }
 .house-item small { display: block; margin-top: 4px; }
